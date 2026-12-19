@@ -1,11 +1,11 @@
-# DS Bot 独立状态栏 · 0.1.0-alpha.0
+# DS Bot 独立状态栏 · 0.1.0-alpha.1
 
 目标：DS Bot 0.4.13 / DSH 0.3.0-rc.3。只在识别到 DS Bot 的输入区后，在输入框上方显示轮步、整段平均速度、Token 总量、缓存命中率和上下文参考值。无安装依赖，不读取聊天正文，不修改会话、设置或其他插件。旧状态栏或桥梁同时启用时可能出现双栏，本插件不会替你禁用它们。
 
 ## 离线试用与构建
 
-- 项目根目录运行 `node build.mjs`；本地浏览器打开 `dist/preview.html`。可切换明暗，调整窗口宽度，检查多行、附件、排队和审批卡。示例使用固定假数据，不连接真实宿主。
-- `node tests/check.mjs` 检查数据口径和插件生命周期；`node tests/chrome-audit.mjs "<Chrome 完整路径>"` 用独立无头 Chrome 做 8 组布局复验，不用日常 Chrome 配置。
+- 项目根目录运行 `node build.mjs`；本地浏览器打开 `dist/preview.html`。可切换明暗和侧栏、调整窗口宽度，检查状态栏是否与下方输入框同宽同边；也可检查多行、附件、排队和审批卡。示例使用固定假数据，不连接真实宿主。
+- `node tests/check.mjs` 检查数据、格式和插件生命周期；`node tests/chrome-audit.mjs "<Chrome 完整路径>" "<证据目录>"` 用独立无头 Chrome 在 1440/1024/780/400/320px 下复核明暗布局、在线缩放和侧栏，不用日常 Chrome 配置。
 - `node tests/package-audit.mjs "<npm-cli.js 完整路径>"` 用本地离线 `npm pack` 生成和检验候选包。仅模拟安装及回滚，不写真实 DSH 配置。包文件在 `dist/`，开发源目录不是安装包。
 
 ## 候选包启停

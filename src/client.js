@@ -1,23 +1,25 @@
 // Factory receives host React, projection contract and scoped CSS at build time.
-export function createPlugin({ createElement: h, memo }, summarize, renderBar, visibleSpeed, css) {
+export function createPlugin({ createElement: h, memo, useRef, useLayoutEffect }, summarize, renderBar, visibleSpeed, alignBar, css) {
   const dock = 'conversation.input.dock'
   const left = 'conversation.input.left'
 
-  const DisplayBar = memo(function DisplayBar(values) {
-    return renderBar(h, values)
+  const DisplayBar = memo(function DisplayBar({ sessionId, ...values }) {
+    const ref = useRef(null)
+    useLayoutEffect(() => ref.current ? alignBar(ref.current, sessionId) : undefined, [sessionId])
+    return renderBar(h, values, ref)
   })
 
-  function SessionBar({ useProjection }) {
+  function SessionBar({ sessionId, useProjection }) {
     const sessionStats = useProjection('sessionStats')
     const tokenUsage = useProjection('tokenUsage')
     const contextPressure = useProjection('contextPressure')
     const values = summarize({ sessionStats, tokenUsage, contextPressure })
-    return h(DisplayBar, { ...values, speed: visibleSpeed(values.speed) })
+    return h(DisplayBar, { sessionId, ...values, speed: visibleSpeed(values.speed) })
   }
 
   function Entry(props) {
     if (!props.sessionId || typeof props.useProjection !== 'function') return null
-    return h(SessionBar, { key: props.sessionId, useProjection: props.useProjection })
+    return h(SessionBar, { key: props.sessionId, sessionId: props.sessionId, useProjection: props.useProjection })
   }
 
   function watch(slots) {

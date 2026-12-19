@@ -5,6 +5,7 @@ import { runInNewContext } from 'node:vm'
 import { pathToFileURL } from 'node:url'
 import { display, contracts, summarize } from '../src/metrics.js'
 import { renderBar } from '../src/view.js'
+import { alignBar } from '../src/align.js'
 const bundle = pathToFileURL(resolve(process.argv[2] || 'dist/dsbot-status-bar') + '/')
 const { apply } = await import(new URL('lib/index.js', bundle))
 
@@ -66,13 +67,85 @@ const sample = renderBar(h, { ...zero, hit:0 })
 assert.match(aria(sample), /0\/0，均速 0 tok\/s，Token 0，命中 0%，上下文 0%/)
 const over = renderBar(h, { ...expected, context:150 })
 assert.match(aria(over), /上下文 150%/)
-assert.equal(over.children[0].children[4].children[1].props.style['--fill'], '100%')
+assert.equal(over.children[0].children[0].children[4].children[1].props.style['--fill'], '100%')
+const combined = renderBar(h, { ...expected, tokens:1007166 })
+const token = combined.children[0].children[0].children[2].children
+assert.equal(token[2].children[0],'1,007,166')
+assert.equal(token[3].children[0],'T 1.01M')
+assert.match(aria(combined),/Token 1007166，/)
 const read = file => readFileSync(new URL('../dist/' + file, import.meta.url), 'utf8')
 const html = read('preview.html')
 assert.ok(html.includes('@container dsbs'))
 assert.ok(!html.includes('/* SHARED */'))
 new Function(html.split('<script>')[1].split('</script>')[0])
 console.log('PASS metrics, missing/invalid (10 inputs), valid zero, high hit, over-window, ARIA and preview syntax')
+
+// Exercise both real layout observers via deterministic DOM-shaped fixtures.
+const resize = [], tree = []
+class Observer {
+  constructor(bag, callback) { this.callback = callback; this.observed = new Set(); bag.push(this) }
+  observe(node) { this.observed.add(node) }
+  unobserve(node) { this.observed.delete(node) }
+  disconnect() { this.observed.clear() }
+}
+globalThis.ResizeObserver = class extends Observer { constructor(fn) { super(resize,fn) } }
+globalThis.MutationObserver = class extends Observer { constructor(fn) { super(tree,fn) } }
+let activeSession = 'A', leftEdge = 104, width = 992, anchorLeft = 20
+const props = new Map(), outer = {}
+const scope = {getAttribute:() => activeSession}
+const select = (selector,seat,scope) => selector === '[data-composer-seat]' ? seat : scope
+let candidates
+const seat = {
+  closest: () => scope,
+  querySelectorAll: () => candidates,
+}
+const card = {
+  isConnected:true, closest: selector => select(selector,seat,scope), contains: () => false,
+  getBoundingClientRect: () => ({left:leftEdge,width}),
+}
+const otherCard = {
+  ...card, closest: selector => select(selector,{},{}),
+  getBoundingClientRect: () => { throw new Error('other seat was measured') },
+}
+const root = {
+  isConnected:true, parentElement:outer, closest: selector => select(selector,seat,scope),
+  contains: target => target === root, getBoundingClientRect: () => ({left:anchorLeft,width:1440}),
+  style:{
+    getPropertyValue: key => props.get(key) || '',
+    setProperty: (key,value) => props.set(key,value),
+    removeProperty: key => props.delete(key),
+  },
+}
+try {
+  candidates = [otherCard]
+  const stop = alignBar(root,'A')
+  assert.deepEqual([...resize[0].observed],[root,outer,seat])
+  assert.equal(props.size,0)
+  candidates = [otherCard,card]
+  tree[0].callback([{type:'childList',target:seat}])
+  assert.equal(props.get('--dsbs-left'),'84px')
+  assert.equal(props.get('--dsbs-width'),'992px')
+  leftEdge = 312; anchorLeft = 296; width = 373
+  resize[0].callback()
+  assert.equal(props.get('--dsbs-left'),'16px')
+  assert.equal(props.get('--dsbs-width'),'373px')
+  activeSession = 'B'
+  tree[0].callback([{type:'attributes',target:scope}])
+  assert.equal(props.size,0)
+  assert.ok(!resize[0].observed.has(card))
+  stop()
+  const stopB = alignBar(root,'B')
+  assert.equal(props.get('--dsbs-width'),'373px')
+  stopB()
+  assert.equal(props.size,0)
+  assert.ok([...resize,...tree].every(observer => observer.observed.size === 0))
+  for (const observer of [...resize,...tree]) observer.callback([])
+  assert.equal(props.size,0)
+} finally {
+  delete globalThis.ResizeObserver
+  delete globalThis.MutationObserver
+}
+console.log('PASS alignment scope, late card, offset/size, session reset, disconnect and late callback cleanup')
 
 const body = readFileSync(new URL('lib/client.js', bundle), 'utf8')
 assert.doesNotMatch(body, /\b(?:fetch|XMLHttpRequest|WebSocket|localStorage|sessionStorage|indexedDB|useChat|sessionEvents|live-chunk|setTimeout|setInterval|requestAnimationFrame)\b|\.retain\s*\(/)
@@ -96,7 +169,10 @@ sandbox.document = {
 runInNewContext(body, sandbox, {timeout:1000})
 assert.equal(moduleDef.id, 'dsbot-status-bar')
 const memo = render => ({ render })
-const plugin = moduleDef.factory(id => { assert.equal(id, 'react'); return {createElement:h, memo} })
+const plugin = moduleDef.factory(id => {
+  assert.equal(id, 'react')
+  return {createElement:h, memo, useRef: () => ({current:null}), useLayoutEffect: fn => fn()}
+})
 
 const dock = 'conversation.input.dock', left = 'conversation.input.left'
 const flush = () => Promise.resolve()

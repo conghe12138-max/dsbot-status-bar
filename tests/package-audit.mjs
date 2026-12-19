@@ -66,7 +66,8 @@ try {
     '--pack-destination',tmp,
   ],{env,cwd:staging}))
   assert.equal(npm.length,1)
-  assert.equal(npm[0].filename,'dsbot-status-bar-0.1.0-alpha.0.tgz')
+  const manifest = JSON.parse(readFileSync(join(staging,'package.json'),'utf8'))
+  assert.equal(npm[0].filename,'dsbot-status-bar-' + manifest.version + '.tgz')
   const candidate = join(tmp,npm[0].filename)
   const tar = process.platform === 'win32' ? 'tar.exe' : 'tar'
   const files = ['README.md','cordis.patch.yml','lib/client.js','lib/index.js','package.json']

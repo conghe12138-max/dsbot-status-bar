@@ -1,11 +1,15 @@
 [data-dsbs-metrics] {
-  container: dsbs / inline-size;
-  width: 100%; min-width: 0; color: var(--bt-ink, inherit);
+  display: block; min-width: 0; color: var(--bt-ink, inherit);
   font: 12px/1.2 system-ui, sans-serif; font-variant-numeric: tabular-nums;
 }
+[data-dsbs-metrics] .dsbs-frame {
+  container: dsbs / inline-size;
+  width: var(--dsbs-width, min(992px, max(0px, calc(100% - 32px))));
+  margin-left: var(--dsbs-left, auto); margin-right: auto;
+}
 [data-dsbs-metrics] .rail {
-  display: flex; align-items: center; justify-content: space-between;
-  height: 28px; box-sizing: border-box; padding: 0 8px; gap: 6px;
+  display: flex; align-items: center; justify-content: center;
+  height: 28px; box-sizing: border-box; padding: 0 10px; gap: clamp(6px, 2cqi, 16px);
   white-space: nowrap; border-radius: 14px;
   background: var(--bt-glass-bg, transparent);
   border: .5px solid var(--bt-glass-rim, transparent);
