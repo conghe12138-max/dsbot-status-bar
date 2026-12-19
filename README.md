@@ -1,7 +1,15 @@
-# dsbot-status-bar · 骨架
-目标 DS Bot 0.4.13 / DSH 0.3.0-rc.3。仅使用宿主 Web 加载器、React 和公开插槽/投影，无安装依赖。开发源目录不是安装包。
+# DS Bot 独立状态栏 · 0.1.0-alpha.0
 
-- 项目根目录用 Node 运行 `node build.mjs`，输出 dist/dsbot-status-bar/（清单、lib/index.js 空宿主、lib/client.js 含样式）。本阶段不安装。
-- `node tests/check.mjs` 只验构建与模拟接口。Chrome 本地打开 dist/preview.html，切明暗；748/540/400/320px 依次检查全量、缩写、收均速、再收命中。全量读屏名称不随宽度缩减。
-- tests/preview.html 仅复刻输入区局部结构与令牌：本机 ds-bot/client.js SHA256 C3ED98677A05FE8B25E58FC6EEE4814E49AB743DF071CBEC822FE9DC8E71E82D，行 43382、43386、45233、49640；DSH ConversationContent.tsx:189–201。使用同一渲染函数和固定数值，不加载真实宿主，不证明实机可见性。
-- src/client.js 按两个生效条目控制上方插槽，按会话键重建；src/metrics.js 定义五项口径，当前仅轮步直读，其余为 —。无会话隐藏。业务计算、兼容性、性能和安装回滚待后续验收。
+目标：DS Bot 0.4.13 / DSH 0.3.0-rc.3。只在识别到 DS Bot 的输入区后，在输入框上方显示轮步、整段平均速度、Token 总量、缓存命中率和上下文参考值。无安装依赖，不读取聊天正文，不修改会话、设置或其他插件。旧状态栏或桥梁同时启用时可能出现双栏，本插件不会替你禁用它们。
+
+## 离线试用与构建
+
+- 项目根目录运行 `node build.mjs`；本地浏览器打开 `dist/preview.html`。可切换明暗，调整窗口宽度，检查多行、附件、排队和审批卡。示例使用固定假数据，不连接真实宿主。
+- `node tests/check.mjs` 检查数据口径和插件生命周期；`node tests/chrome-audit.mjs "<Chrome 完整路径>"` 用独立无头 Chrome 做 8 组布局复验，不用日常 Chrome 配置。
+- `node tests/package-audit.mjs "<npm-cli.js 完整路径>"` 用本地离线 `npm pack` 生成和检验候选包。仅模拟安装及回滚，不写真实 DSH 配置。包文件在 `dist/`，开发源目录不是安装包。
+
+## 候选包启停
+
+先交 QA；真实 DSH 插件管理器兼容性和实际插槽可见性须另验。在获准的环境内，用宿主的插件管理器选择本地 `.tgz` 安装并启用；进入 Bot 会话，检查输入框上方有一条指标栏，同时确认普通/纯净模式不显示。回滚时禁用并卸载 `dsbot-status-bar`，确认它的指标栏消失，输入框和原插件维持原状。不要手改宿主文件。
+
+预览仅模拟局部布局及明暗令牌：DS Bot 0.4.13 `client.js` 的玻璃令牌与输入区样式（43382、43386、45233、49606、49640），以及 DSH `ConversationContent.tsx:189–201` 的插槽结构。不载入这些宿主代码或第三方插件。

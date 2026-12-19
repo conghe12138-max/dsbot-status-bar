@@ -1,17 +1,25 @@
 import { contracts, display } from './metrics.js'
 
+const compactNumber = new Intl.NumberFormat('en', { notation: 'compact', maximumSignificantDigits: 3 })
+const compact = x => display(x) === '—' || x < 1000 ? display(x)
+  : x >= 1e15 ? x.toExponential(1) : compactNumber.format(x)
+
+// Presentation precision is also the shallow-memo comparison precision.
+export const visibleSpeed = speed => display(speed) === '—' ? undefined : Number(speed.toFixed(1))
+
 export function renderBar(h, model) {
-  const { turns, steps, speed, tokens, hit, context } = model
-  const compact = x => display(x) === '—' || x < 1000 ? display(x)
-    : new Intl.NumberFormat('en', { notation: 'compact', maximumSignificantDigits: 3 }).format(x)
+  const { turns, steps, tokens, hit, context } = model
+  const speed = visibleSpeed(model.speed)
+  const percent = (x, fmt) => display(x) === '—' ? '—' : fmt(x) + '%'
   const values = fmt => [
     fmt(turns) + '/' + fmt(steps),
     display(speed) === '—' ? '—' : fmt(speed) + ' tok/s',
     fmt(tokens),
-    ...[hit, context].map(x => display(x) === '—' ? '—' : display(x) + '%')
+    percent(hit, display),
+    percent(context, fmt)
   ]
   const full = values(display), small = values(compact)
-  const label = contracts.map(([name], i) => name + ' ' + full[i]).join('，')
+  const label = contracts.map(([name], i) => name + ' ' + full[i]).join('，') + '（上下文为参考值）'
   const ring = display(context) === '—' ? 0 : Math.min(context, 100)
   return h('div', { 'data-dsbs-metrics': '', role: 'group', 'aria-label': label },
     h('div', { className: 'rail', 'aria-hidden': 'true' },
