@@ -12,14 +12,14 @@ await copyFile(path('src/index.js'), path(out + 'lib/index.js'))
 const source = async file => (await read('src/' + file + '.js'))
   .replace(/^import \{ contracts, display \} from '\.\/metrics\.js'$/m, '')
   .replace(/^export (?=function |const )/gm, '')
-const shared = await source('metrics') + '\n' + await source('view')
+const shared = await source('metrics') + '\n' + await source('view') + '\n' + await source('align')
 const css = await read('src/bar.css')
 const client = `window.__ModuleLoader__.load({
   id: 'dsbot-status-bar',
   factory(require) {
     ${shared}
     ${await source('client')}
-    const plugin = createPlugin(require('react'), summarize, renderBar, visibleSpeed, ${JSON.stringify(css)})
+    const plugin = createPlugin(require('react'), summarize, renderBar, visibleSpeed, alignBar, ${JSON.stringify(css)})
     return Object.defineProperty(plugin, Symbol.toStringTag, {value: 'Module'})
   }
 })`

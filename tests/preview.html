@@ -19,14 +19,22 @@ body[data-ds-dark-theme] {
   --bt-glass-rim:rgba(255,255,255,.11);
   --bt-glass-shadow:0 12px 32px -6px rgba(0,0,0,.42),0 2px 8px -1px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.12);
 }
-main { box-sizing:border-box; max-width:780px; margin:0 auto; padding:12px 8px }
-section { min-width:0; max-width:100%; margin:16px auto; display:grid; gap:6px }
+main { min-width:0; padding-block:12px }
+main[data-sidebar] { margin-left:min(240px, 25vw) }
+.fixture-toolbar, .fixture-title { margin-inline:8px }
+section { min-width:0; margin:16px 0; display:grid; gap:6px }
 .fixture-dock { min-width:0; display:grid; gap:5px }
-.fixture-tabs { min-width:0; display:flex; gap:6px; align-items:center }
+.fixture-tabs { min-width:0; display:flex; gap:6px; align-items:center; margin-inline:16px 11px }
 .fixture-tail { margin-left:auto }
 .fixture-queue,.fixture-approval,.fixture-attachment {
   border:1px solid var(--bt-glass-rim); border-radius:8px; padding:5px 8px;
   overflow-wrap:anywhere
+}
+.fixture-queue,.fixture-approval { margin-inline:16px 11px }
+.fixture-composer-host { min-width:0; margin-top:6px; padding-inline:16px 11px }
+.fixture-composer-host [data-composer-card] { width:100%; max-width:992px; margin-inline:auto }
+@media (pointer: coarse) {
+  .fixture-composer-host { padding-inline:16px }
 }
 [data-bt-composer] {
   display:flex; flex-wrap:wrap; align-items:center; min-height:44px; border-radius:22px; padding:7.5px;
@@ -37,9 +45,13 @@ section { min-width:0; max-width:100%; margin:16px auto; display:grid; gap:6px }
 [data-input-scroll] { min-width:0; width:100%; white-space:pre-wrap; overflow-wrap:anywhere }
 [data-composer-dock] { display:none!important }
 /* BAR */
+/* Before-fix geometry only: original full dock width and spread metrics. */
+[data-fixture-before] [data-dsbs-metrics] .dsbs-frame { width:100%; margin:0 }
+[data-fixture-before] [data-dsbs-metrics] .rail { justify-content:space-between; padding-inline:8px; gap:6px }
 </style>
 <main>
-<button type="button">切换明暗</button> 离线仿真 · 固定样本，非宿主数据
+<div class="fixture-toolbar"><button type="button" id="theme">切换明暗</button>
+<button type="button" id="sidebar">切换侧栏</button> 离线仿真 · 固定样本，非宿主数据</div>
 </main>
 <script>
 /* SHARED */
@@ -47,17 +59,21 @@ const h = (tag, attrs, ...children) => {
   const el = document.createElement(tag)
   for (const [k,v] of Object.entries(attrs)) {
     if (k === 'style') el.style.setProperty('--fill', v['--fill'])
-    else if (k !== 'key') el.setAttribute(k === 'className' ? 'class' : k,v)
+    else if (k !== 'key' && k !== 'ref') el.setAttribute(k === 'className' ? 'class' : k,v)
   }
   el.append(...children.filter(x => x != null))
   return el
 }
 const query = new URLSearchParams(location.search)
 document.body.toggleAttribute('data-ds-dark-theme', query.get('theme') === 'dark')
-document.querySelector('button').onclick = () => document.body.toggleAttribute('data-ds-dark-theme')
+document.querySelector('#theme').onclick = () => document.body.toggleAttribute('data-ds-dark-theme')
+const main = document.querySelector('main')
+document.querySelector('#sidebar').onclick = () => main.toggleAttribute('data-sidebar')
+const before = query.get('layout') === 'before'
+main.toggleAttribute('data-fixture-before', before)
 const projections = {
   sessionStats:{turns:12,steps:36,decodeTokens:96,decodeMs:2000},
-  tokenUsage:{uncachedInputTokens:10000,cacheReadTokens:85000,cacheWriteTokens:5000,outputTokens:23456},
+  tokenUsage:{uncachedInputTokens:10000,cacheReadTokens:85000,cacheWriteTokens:5000,outputTokens:907166},
   contextPressure:{projectedTokens:84,contextWindow:200},
 }
 for (const [id, title] of [
@@ -69,16 +85,20 @@ for (const [id, title] of [
   const queued = id === 'queued' || id === 'combined'
   const approval = id === 'approval' || id === 'combined'
   const row = renderBar(h, summarize(projections))
-  const stack = h('section', { 'data-fixture':id }, title,
+  const stack = h('section', { 'data-fixture':id, 'data-conversation-content':'', 'data-conversation-session':id },
+    h('div', {className:'fixture-title'}, title),
     approval ? h('div', { className:'fixture-approval' }, '待审批：是否允许在本地生成预览？') : null,
-    h('div', { className:'fixture-dock', 'data-slot':'conversation.input.dock' },
-      h('div', { className:'fixture-tabs' }, '输入工具', h('span', { className:'fixture-tail' }, 'Bot')),
-      queued ? h('div', { className:'fixture-queue' }, '已排队：下一条消息') : null, row),
-    h('div', {'data-composer-card':'','data-bt-composer':'',...(multiline ? {'data-multiline':''} : {})},
-      attachment ? h('div',{className:'fixture-attachment'},'附件：角色动作预览_第01版.png') : null,
-      h('div', {'data-input-scroll':''}, multiline ? '第一行：描述动作\n第二行：补充节奏\n第三行：提交备注' : '＋　发送消息…')),
-    h('div', {'data-composer-dock':''}, '下方原生行'))
-  document.querySelector('main').append(stack)
+    h('div', {'data-composer-seat':''},
+      h('div', { className:'fixture-dock', 'data-slot':'conversation.input.dock' },
+        h('div', { className:'fixture-tabs' }, '输入工具', h('span', { className:'fixture-tail' }, 'Bot')),
+        queued ? h('div', { className:'fixture-queue' }, '已排队：下一条消息') : null, row),
+      h('div', {className:'fixture-composer-host'},
+        h('div', {'data-composer-card':'','data-bt-composer':'',...(multiline ? {'data-multiline':''} : {})},
+          attachment ? h('div',{className:'fixture-attachment'},'附件：角色动作预览_第01版.png') : null,
+          h('div', {'data-input-scroll':''}, multiline ? '第一行：描述动作\n第二行：补充节奏\n第三行：提交备注' : '＋　发送消息…'))),
+      h('div', {'data-composer-dock':''}, '下方原生行')))
+  main.append(stack)
+  if (!before) alignBar(row, id)
 }
 </script>
 </html>
