@@ -1,0 +1,4 @@
+- insert:
+    - id: dsbot-status-bar
+      name: dsbot-status-bar
+      config: {}

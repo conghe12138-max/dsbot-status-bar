@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>DS Bot 0.4.13 · 离线布局样本</title>
+<style>
+/* DS Bot 0.4.13 client.js:43382,43386 — glass token fixture */
+body {
+  --bt-ink:#141414; --bt-main:#fcfcfc;
+  --bt-glass-bg:color-mix(in srgb,var(--bt-main) 78%,transparent);
+  --bt-glass-rim:rgba(20,20,20,.09);
+  --bt-glass-shadow:0 8px 28px -6px rgba(0,0,0,.08),0 2px 6px -1px rgba(0,0,0,.04),inset 0 1px 0 rgba(255,255,255,.82);
+  background:var(--bt-main); color:var(--bt-ink); margin:0; font:14px system-ui;
+}
+body[data-ds-dark-theme] {
+  --bt-ink:#f2f2f2; --bt-main:#141414;
+  --bt-glass-bg:color-mix(in srgb,var(--bt-main) 74%,transparent);
+  --bt-glass-rim:rgba(255,255,255,.11);
+  --bt-glass-shadow:0 12px 32px -6px rgba(0,0,0,.42),0 2px 8px -1px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.12);
+}
+main { max-width:748px; margin:3rem auto }
+section { max-width:100%; margin:2rem auto; display:grid; gap:8px }
+[data-bt-composer] {
+  display:flex; align-items:center; min-height:44px; border-radius:22px; padding:7.5px;
+  box-sizing:border-box; background:var(--bt-glass-bg); border:.5px solid var(--bt-glass-rim);
+  box-shadow:var(--bt-glass-shadow)
+}
+[data-composer-dock] { display:none!important }
+/* BAR */
+</style>
+<main>
+<button type="button">切换明暗</button> 离线仿真 · 固定样本，非宿主数据
+</main>
+<script>
+/* SHARED */
+const h = (tag, attrs, ...children) => {
+  const el = document.createElement(tag)
+  for (const [k,v] of Object.entries(attrs)) {
+    if (k === 'style') el.style.setProperty('--fill', v['--fill'])
+    else if (k !== 'key') el.setAttribute(k === 'className' ? 'class' : k,v)
+  }
+  el.append(...children.filter(x => x != null))
+  return el
+}
+document.querySelector('button').onclick = () => document.body.toggleAttribute('data-ds-dark-theme')
+for (const width of [748,540,400,320]) {
+  const row = renderBar(h, {turns:12, steps:36, speed:48, tokens:123456, hit:85, context:42})
+  const stack = h('section', {}, width + 'px · conversation.input.dock', row,
+    h('div', {'data-composer-card':'','data-bt-composer':''},
+      h('div', {'data-input-scroll':''}, '＋　发送消息…')),
+    h('div', {'data-composer-dock':''}, '下方原生行'))
+  stack.style.width = width + 'px'
+  document.querySelector('main').append(stack)
+}
+</script>
+</html>
