@@ -1,13 +1,18 @@
 // Factory receives host React, projection contract and scoped CSS at build time.
-export function createPlugin(h, summarize, renderBar, css) {
+export function createPlugin({ createElement: h, memo }, summarize, renderBar, visibleSpeed, css) {
   const dock = 'conversation.input.dock'
   const left = 'conversation.input.left'
+
+  const DisplayBar = memo(function DisplayBar(values) {
+    return renderBar(h, values)
+  })
 
   function SessionBar({ useProjection }) {
     const sessionStats = useProjection('sessionStats')
     const tokenUsage = useProjection('tokenUsage')
     const contextPressure = useProjection('contextPressure')
-    return renderBar(h, summarize({ sessionStats, tokenUsage, contextPressure }))
+    const values = summarize({ sessionStats, tokenUsage, contextPressure })
+    return h(DisplayBar, { ...values, speed: visibleSpeed(values.speed) })
   }
 
   function Entry(props) {

@@ -19,7 +19,7 @@ const client = `window.__ModuleLoader__.load({
   factory(require) {
     ${shared}
     ${await source('client')}
-    const plugin = createPlugin(require('react').createElement, summarize, renderBar, ${JSON.stringify(css)})
+    const plugin = createPlugin(require('react'), summarize, renderBar, visibleSpeed, ${JSON.stringify(css)})
     return Object.defineProperty(plugin, Symbol.toStringTag, {value: 'Module'})
   }
 })`
