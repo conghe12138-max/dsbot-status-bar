@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { pathToFileURL } from 'node:url'
 import { display, contracts, summarize } from '../src/metrics.js'
-import { renderBar } from '../src/view.js'
+import { renderBar, visibleSpeed } from '../src/view.js'
 import { alignBar } from '../src/align.js'
 const bundle = pathToFileURL(resolve(process.argv[2] || 'dist/dsbot-status-bar') + '/')
 const { apply } = await import(new URL('lib/index.js', bundle))
@@ -48,8 +48,8 @@ assert.deepEqual(zero, { turns:0, steps:0, speed:0, tokens:0, hit:undefined, con
 const context = (projectedTokens, pressureTokens, contextWindow) =>
   summarize({ contextPressure: { projectedTokens, pressureTokens, contextWindow } }).context
 assert.equal(context(null, 81, 200), 41)
-assert.equal(context(undefined, 300, 200), 150)
-assert.equal(context(NaN, 80, 200), undefined)
+assert.equal(context(undefined, 300, 200), 100)
+assert.equal(context(NaN, 80, 200), 40)
 assert.equal(context(1, 80, 0), undefined)
 assert.equal(summarize({ sessionStats:{ decodeTokens:1, decodeMs:0 } }).speed, undefined)
 assert.equal(summarize({ sessionStats:{ decodeTokens:1, decodeMs:3 } }).speed, 1000 / 3)
@@ -63,16 +63,19 @@ assert.equal(hit(Number.MAX_VALUE, Number.MAX_VALUE, 0), undefined)
 
 const h = (type, props, ...children) => ({ type, props, children })
 const aria = node => node.props['aria-label']
+const rail = node => node.children[0].children[0].children
+assert.deepEqual([0, 8.26, 10.49, 10.5, undefined].map(visibleSpeed), [0, 8.3, 10, 11, undefined])
 const sample = renderBar(h, { ...zero, hit:0 })
-assert.match(aria(sample), /0\/0，均速 0 tok\/s，Token 0，命中 0%，上下文 0%/)
-const over = renderBar(h, { ...expected, context:150 })
-assert.match(aria(over), /上下文 150%/)
-assert.equal(over.children[0].children[0].children[4].children[1].props.style['--fill'], '100%')
+assert.match(aria(sample), /0 轮 0 步，均速 0 tok\/s，Token 0，命中 0%，上下文 0%/)
+assert.equal(rail(sample)[2].children[1], '0%')
+const over = renderBar(h, summarize({ ...fixed, contextPressure:{projectedTokens:Number.MAX_VALUE, contextWindow:1} }))
+assert.match(aria(over), /上下文 100%/)
+assert.equal(rail(over)[2].children[0].children[1].props.strokeDasharray, '100 100')
+assert.equal(rail(over)[2].children[1], '100%')
 const combined = renderBar(h, { ...expected, tokens:1007166 })
-const token = combined.children[0].children[0].children[2].children
-assert.equal(token[2].children[0],'1,007,166')
-assert.equal(token[3].children[0],'T 1.01M')
-assert.match(aria(combined),/Token 1007166，/)
+assert.equal(rail(combined)[1].children[1], '1M tok')
+assert.match(aria(combined),/Token 1,007,166，/)
+assert.equal(rail(renderBar(h,empty))[2].children[1], '—')
 const read = file => readFileSync(new URL('../dist/' + file, import.meta.url), 'utf8')
 const html = read('preview.html')
 assert.ok(html.includes('@container dsbs'))
@@ -91,18 +94,20 @@ class Observer {
 globalThis.ResizeObserver = class extends Observer { constructor(fn) { super(resize,fn) } }
 globalThis.MutationObserver = class extends Observer { constructor(fn) { super(tree,fn) } }
 let activeSession = 'A', leftEdge = 104, width = 992, anchorLeft = 20
-const props = new Map(), outer = {}
+const props = new Map(), wrapper = {}
+const outer = { parentElement:wrapper, closest:() => seat }
 const scope = {getAttribute:() => activeSession}
-const select = (selector,seat,scope) => selector === '[data-composer-seat]' ? seat : scope
+const select = (selector,seat,scope) => selector === '[data-composer-seat]' ? seat : selector === '[data-composer-dock]' ? outer : scope
 let candidates
 const seat = {
   closest: () => scope,
   querySelectorAll: () => candidates,
 }
 const card = {
-  isConnected:true, closest: selector => select(selector,seat,scope), contains: () => false,
+  isConnected:true, parentElement:wrapper, closest: selector => select(selector,seat,scope), contains: () => false,
   getBoundingClientRect: () => ({left:leftEdge,width}),
 }
+outer.previousElementSibling = card
 const otherCard = {
   ...card, closest: selector => select(selector,{},{}),
   getBoundingClientRect: () => { throw new Error('other seat was measured') },
@@ -174,7 +179,7 @@ const plugin = moduleDef.factory(id => {
   return {createElement:h, memo, useRef: () => ({current:null}), useLayoutEffect: fn => fn()}
 })
 
-const dock = 'conversation.input.dock', left = 'conversation.input.left'
+const lower = 'conversation.composer.dock', dock = 'conversation.input.dock', left = 'conversation.input.left'
 const flush = () => Promise.resolve()
 function windowFixture() {
   let entry, owner = {}, off, styleOff, registrations = 0, renders = 0, active
@@ -182,13 +187,13 @@ function windowFixture() {
   const notify = key => handlers.get(key)?.()
   const snapshots = new Map([['A',fixed]])
   const slots = {
-    inject(key, fn) { assert.equal(key, dock); off = fn() },
+    inject(key, fn) { assert.equal(key, lower); off = fn() },
     entriesOfSlot(key) {
       return owner[key] ? [{module:owner[key],options:{id:key === left ? 'bot-plus' : 'bot-tail'}}] : []
     },
     subscribe(key, fn) { assert.ok(!handlers.has(key)); handlers.set(key, fn); return () => handlers.delete(key) },
     register(options, component) {
-      assert.deepEqual([options.name,options.id,options.order], [dock,'dsbot-status-bar.metrics',30])
+      assert.deepEqual([options.name,options.id,options.order], [lower,'dsbot-status-bar.metrics',30])
       assert.equal(entry, undefined)
       registrations++
       entry = component
@@ -236,7 +241,7 @@ assert.equal(win.visible, true)
 assert.equal(win.mounts, 1)
 assert.equal(styles.size, 1)
 assert.equal(win.render(undefined), null)
-assert.match(win.render('A'), /2\/3，均速 200 tok\/s，Token 150，命中 30%，上下文 40%/)
+assert.match(win.render('A'), /2 轮 3 步，均速 200 tok\/s，Token 150，命中 30%，上下文 40%/)
 assert.deepEqual(win.reads, ['sessionStats','tokenUsage','contextPressure'])
 const beforeStream = win.count
 for (let i = 0; i < 1000; i++) {
@@ -245,13 +250,16 @@ for (let i = 0; i < 1000; i++) {
 }
 assert.equal(win.count, beforeStream)
 win.snapshots.set('A', { ...fixed, sessionStats:{ ...fixed.sessionStats, steps:4 } })
-assert.match(win.render('A'), /2\/4/)
+assert.match(win.render('A'), /2 轮 4 步/)
 assert.equal(win.count, beforeStream + 1)
 win.snapshots.set('A', { ...fixed, tokenUsage:{ ...fixed.tokenUsage, outputTokens:40 } })
 assert.match(win.render('A'), /Token 140/)
-assert.match(win.render('B'), /—\/—，均速 —，Token —/)
-win.snapshots.set('B', { sessionStats:{turns:9,steps:11} })
-assert.match(win.render('B'), /^轮次\/步数 9\/11/)
+assert.match(win.render('B'), /— 轮 — 步，均速 —，Token —/)
+win.snapshots.set('B', { sessionStats:{turns:0,steps:0},
+  tokenUsage:{uncachedInputTokens:0,cacheReadTokens:0,cacheWriteTokens:0,outputTokens:0} })
+assert.match(win.render('B'), /0 轮 0 步，均速 —，Token 0，命中 —，上下文 —/)
+win.snapshots.set('B', { ...fixed, sessionStats:{...fixed.sessionStats,turns:9,steps:11} })
+assert.match(win.render('B'), /9 轮 11 步，均速 200 tok\/s，Token 150，命中 30%，上下文 40%/)
 assert.match(win.render('A'), /Token 140/)
 const other = windowFixture()
 other.mode('ds-bot','ds-bot'); other.enable()

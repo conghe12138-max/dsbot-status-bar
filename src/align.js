@@ -1,13 +1,15 @@
 const conversationScope = '[data-conversation-content]'
 const composerSeat = '[data-composer-seat]'
+const lowerDock = '[data-composer-dock]'
 const composerCard = '[data-composer-card][data-bt-composer]'
 
-// The stock ConversationContent places the dock and composer in one seat.
+// The stock InputBar places the lower dock immediately after its composer card.
 // No global lookup: ambiguous or unavailable cards go to the CSS fallback.
 export function alignBar(root, sessionId) {
   const scope = root.closest(conversationScope)
   const seat = root.closest(composerSeat)
-  if (!scope || !seat || seat.closest(conversationScope) !== scope ||
+  const dock = root.closest(lowerDock)
+  if (!scope || !seat || !dock || dock.closest(composerSeat) !== seat || seat.closest(conversationScope) !== scope ||
       scope.getAttribute('data-conversation-session') !== String(sessionId) ||
       typeof ResizeObserver !== 'function') return () => {}
 
@@ -35,7 +37,8 @@ export function alignBar(root, sessionId) {
     if (closed) return
     const candidates = scope.getAttribute('data-conversation-session') === String(sessionId)
       ? [...seat.querySelectorAll(composerCard)].filter(node =>
-        node.closest(conversationScope) === scope && node.closest(composerSeat) === seat && !root.contains(node))
+        node.closest(conversationScope) === scope && node.closest(composerSeat) === seat && node.parentElement === dock.parentElement &&
+        dock.previousElementSibling === node)
       : []
     const next = candidates.length === 1 ? candidates[0] : undefined
     if (card !== next) {
@@ -48,7 +51,7 @@ export function alignBar(root, sessionId) {
   // Observe box changes, not the rail whose dimensions we write. The root's
   // inline width is unaffected by applying alignment to its inner frame.
   size.observe(root)
-  if (root.parentElement) size.observe(root.parentElement)
+  size.observe(dock)
   size.observe(seat)
   const tree = typeof MutationObserver === 'function' ? new MutationObserver(records => {
     if (records.some(change => change.type === 'attributes' ||

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-const [, , chrome, destination = 'evidence/stage3-align-fix'] = process.argv
+const [, , chrome, destination = 'evidence/stage4-native-bottom-bar'] = process.argv
 assert.ok(chrome, 'Usage: node tests/chrome-audit.mjs <chrome executable> [evidence directory]')
 const out = resolve(destination)
 mkdirSync(out, {recursive:true})
@@ -66,41 +66,30 @@ listeners.add(msg => {
   if (['Runtime.exceptionThrown','Runtime.consoleAPICalled','Log.entryAdded','Network.requestWillBeSent'].includes(msg.method)) events.push(msg)
 })
 function pageAudit() {
-  const $ = (root,selector) => root.querySelector(selector)
-  const audit = el => {
+  const box = el => {
     const {x,y,width,height,right,bottom} = el.getBoundingClientRect()
     return {x,y,width,height,right,bottom,client:el.clientWidth,scroll:el.scrollWidth}
   }
+  const visible = el => el.getClientRects().length > 0
   const doc = document.documentElement
-  return {
-    viewport: innerWidth, scrollWidth:doc.scrollWidth, pageHeight:doc.scrollHeight,
+  return {viewport:innerWidth,scrollWidth:doc.scrollWidth,pageHeight:doc.scrollHeight,
     theme:getComputedStyle(document.body).backgroundColor,
     rows:[...document.querySelectorAll('[data-fixture]')].map(stack => {
-      const bar = $(stack,'[data-dsbs-metrics]'), rail = $(bar,'.rail')
-      const card = $(stack,'[data-composer-card]'), input = $(stack,'[data-input-scroll]')
-      const rs = getComputedStyle(rail), ring = $(rail,'.context i')
-      const railRect = audit(rail), cardRect = audit(card)
-      const delta = {left:Math.abs(railRect.x-cardRect.x), right:Math.abs(railRect.right-cardRect.right),
-        width:Math.abs(railRect.width-cardRect.width)}
-      const row = {
-        scenario:stack.dataset.fixture, label:bar.getAttribute('aria-label'),
-        bar:railRect, card:cardRect, input:audit(input), gap:cardRect.y-railRect.bottom, delta,
-        radius:rs.borderRadius, styleGap:rs.gap, padding:rs.paddingLeft, animation:rs.animationName,
-        justify:rs.justifyContent,
-        railBackground:rs.backgroundColor, railShadow:rs.boxShadow,
-        circle:audit(ring), fill:ring.style.getPropertyValue('--fill'),
-        lowerDock:getComputedStyle($(stack,'[data-composer-dock]')).display,
-        obstacles:[...stack.querySelectorAll('.fixture-approval,.fixture-queue,.fixture-attachment')].map(audit),
-        items:[...rail.children].map(item => ({
-          name:item.className, display:getComputedStyle(item).display,
-          rect:audit(item), full:getComputedStyle($(item,'.full')).display,
-          compact:getComputedStyle($(item,'.small')).display, compactText:$(item,'.small').textContent,
-          fullText:$(item,'.full').textContent,
-        })),
-      }
-      return row
-    }),
-  }
+      const get = s => stack.querySelector(s)
+      const base = {scenario:stack.dataset.fixture,lowerDock:getComputedStyle(get('[data-composer-dock]')).display,
+        native:visible(get('.fixture-native-ring')),other:visible(get('.fixture-other'))}
+      const rail = get('.rail')
+      if (!rail) return base
+      const b = box(rail), c = box(get('[data-composer-card]')), css = getComputedStyle(rail)
+      return {...base,bar:b,card:c,input:box(get('[data-input-scroll]')),gap:b.y-c.bottom,
+        delta:{left:Math.abs(b.x-c.x),right:Math.abs(b.right-c.right),width:Math.abs(b.width-c.width)},
+        label:get('[data-dsbs-metrics]').getAttribute('aria-label'),speed:visible(get('.speed')),hit:visible(get('.hit')),
+        fill:get('.context svg circle:last-child').getAttribute('stroke-dasharray'),
+        css:[css.backgroundColor,css.borderTopWidth,css.boxShadow,css.gap,css.justifyContent,css.fontSize,css.lineHeight,css.color,css.whiteSpace],
+        items:[...rail.children].map(el => ({text:el.innerText.replace(/\s+/g,' ').trim(),
+          rect:box(el),icon:box(el.querySelector('svg')),gap:getComputedStyle(el).gap})),
+        obstacles:[...stack.querySelectorAll('.fixture-approval,.fixture-queue,.fixture-attachment')].map(box)}
+    })}
 }
 const cutoff = setTimeout(() => {
   abort(new Error('Chrome audit exceeded 110 seconds'))
@@ -133,7 +122,7 @@ try {
   function aligned(audit, label) {
     assert.equal(audit.rows.length,6)
     for (const row of audit.rows) for (const [axis,delta] of Object.entries(row.delta)) {
-      assert.ok(delta <= 2, `${label}/${row.scenario} ${axis} error ${delta}px`)
+      assert.ok(delta <= 2, `${label}/${row.scenario} ${axis} error ${delta}px (bar=${JSON.stringify(row.bar)}, card=${JSON.stringify(row.card)})`)
     }
   }
   const before = [], cases = []
@@ -141,8 +130,9 @@ try {
     await resize(width)
     await navigate('light',true)
     const audit = await readAudit()
-    assert.ok(audit.rows.every(row => row.delta.width > 2))
-    before.push({viewport:width, rows:audit.rows.map(({scenario,bar,card,delta}) => ({scenario,bar,card,delta}))})
+    assert.equal(audit.rows.length,6)
+    assert.ok(audit.rows.every(row => row.lowerDock === 'none' && !row.native && !row.other))
+    before.push({viewport:width,rows:audit.rows})
   }
   for (const theme of ['light','dark']) for (const width of widths) {
     await resize(width)
@@ -156,37 +146,20 @@ try {
       `${theme}/${width}: page scroll area ${audit.scrollWidth} × ${audit.pageHeight}, viewport ${width} × ${height}`)
     for (const row of audit.rows) {
       const msg = theme + '/' + width + '/' + row.scenario
-      assert.equal(row.label, '轮次/步数 12/36，均速 48 tok/s，Token 1007166，命中 85%，上下文 42%（上下文为参考值）',msg)
-      assert.equal(row.bar.height,28,msg)
-      assert.equal(row.radius,'14px',msg)
-      assert.ok(parseFloat(row.styleGap) >= 6 && parseFloat(row.styleGap) <= 16,msg)
-      assert.equal(row.justify,'center',msg)
-      assert.equal(row.padding,'10px',msg)
-      assert.equal(row.lowerDock,'none',msg)
-      assert.equal(row.animation,'none',msg)
-      assert.notEqual(row.railShadow,'none',msg)
-      assert.equal(row.fill,'42%',msg)
-      assert.equal(row.circle.width,14,msg)
-      assert.equal(row.circle.height,14,msg)
-      assert.ok(row.gap > 0 && row.bar.y < row.input.y,msg)
-      for (const rect of [row.bar,row.card,row.input,...row.obstacles]) {
-        assert.ok(rect.x >= 0 && rect.right <= width && rect.scroll <= rect.client,msg)
-      }
-      for (const rect of row.obstacles) assert.ok(rect.bottom <= row.bar.y || rect.y >= row.bar.bottom,msg)
-      assert.deepEqual(row.items.filter(x => x.display !== 'none').map(x => x.name),
-        row.bar.width <= 360 ? ['turns','tokens','context'] : row.bar.width <= 460
-          ? ['turns','tokens','hit','context'] : ['turns','speed','tokens','hit','context'],msg)
-      const token = row.items.find(x => x.name === 'tokens')
-      assert.equal(token.fullText,'1,007,166',msg)
-      assert.equal(token.compactText,'T 1.01M',msg)
-      const visible = row.items.filter(x => x.display !== 'none')
-      const groupLeft = visible[0].rect.x, groupRight = visible.at(-1).rect.right
-      assert.ok(Math.abs((groupLeft + groupRight) / 2 - (row.bar.x + row.bar.right) / 2) <= 1,msg)
-      if (row.bar.width > 900) assert.ok(groupRight - groupLeft < row.bar.width * .65,msg)
-      for (const item of visible) {
-        assert.ok(item.rect.scroll <= item.rect.client,msg + ': ' + item.name + ' truncated')
-        assert.equal(item.full === 'none',row.bar.width <= 640,msg)
-        assert.equal(item.compact !== 'none',row.bar.width <= 640,msg)
+      assert.equal(row.label,'轮次/步数 12 轮 36 步，均速 48 tok/s，Token 1,007,166，命中 85%，上下文 42%（上下文为参考值）',msg)
+      assert.deepEqual([row.bar.height,row.gap,row.lowerDock,row.native,row.other,row.fill],[20,4,'block',false,false,'42 100'],msg)
+      assert.deepEqual(row.css,['rgba(0, 0, 0, 0)','0px','none','12px','center','12px','20px',
+        theme==='light'?'rgb(96, 96, 96)':'rgb(163, 163, 163)','nowrap'],msg)
+      for (const r of [row.bar,row.card,row.input,...row.obstacles])
+        assert.ok(r.x >= 0 && r.right <= width && r.scroll <= r.client,msg)
+      for (const r of row.obstacles) assert.ok(r.bottom <= row.bar.y || r.y >= row.bar.bottom,msg)
+      assert.deepEqual([row.speed,row.hit],[width > 320,width > 320],msg)
+      assert.deepEqual(row.items.map(x => x.text),width===320 ? ['12 轮 36 步','1M tok','42%']
+        : ['12 轮 36 步 · 48 tok/s','1M tok · 缓存命中 85%','42%'],msg)
+      assert.ok(Math.abs((row.items[0].rect.x + row.items.at(-1).rect.right) / 2 - (row.bar.x + row.bar.right) / 2) <= 1,msg)
+      for (const item of row.items) {
+        assert.deepEqual([item.icon.width,item.icon.height,item.gap],[14,14,'6px'],msg)
+        assert.ok(item.rect.x >= row.bar.x && item.rect.right <= row.bar.right,msg)
       }
     }
     const shot = await cdp('Page.captureScreenshot',{format:'png',captureBeyondViewport:false})
@@ -218,7 +191,7 @@ try {
   await cdp('Runtime.evaluate',{expression:`window.fixtureCard = document.querySelector('[data-composer-card]');
     window.fixtureCard.removeAttribute('data-bt-composer')`})
   const missing = await readAudit(true)
-  assert.ok(missing.rows[0].bar.width <= missing.viewport - 32)
+  assert.ok(missing.rows[0].delta.width > 2)
   assert.ok(missing.rows.slice(1).every(row => row.delta.width <= 2))
   await cdp('Runtime.evaluate',{expression:`(() => {
     const next = window.fixtureCard.cloneNode(true);
@@ -229,15 +202,17 @@ try {
   const replacement = await readAudit(true)
   aligned(replacement,'replacement card')
   assert.ok(replacement.rows[0].bar.width < replacement.rows[1].bar.width)
-  const fallback = await cdp('Runtime.evaluate', {returnByValue:true,expression:`(() => {
+  const fallback = await cdp('Runtime.evaluate',{returnByValue:true,expression:`(() => {
     const el = document.querySelector('[data-dsbs-metrics]')
-    for (const name of ['bg','rim','shadow']) el.style.setProperty('--bt-glass-' + name, 'initial')
-    el.style.setProperty('--bt-ink', 'initial')
-    const rail = getComputedStyle(el.querySelector('.rail'))
-    return {bg:rail.backgroundColor,rim:rail.borderTopColor,shadow:rail.boxShadow,
-      inherits:rail.color === getComputedStyle(el.parentElement).color}
+    el.style.setProperty('--dsw-alias-label-tertiary','initial')
+    return getComputedStyle(el).color === getComputedStyle(el.parentElement).color
   })()`})
-  assert.deepEqual(fallback.result.value,{bg:'rgba(0, 0, 0, 0)',rim:'rgba(0, 0, 0, 0)',shadow:'none',inherits:true})
+  assert.equal(fallback.result.value,true)
+  const unload = await cdp('Runtime.evaluate',{returnByValue:true,expression:'window.fixtureUnload()'})
+  assert.equal(unload.result.value,'--dsw-alias-label-tertiary: initial;')
+  const restored = await readAudit(true)
+  assert.deepEqual(restored.rows[0],{scenario:'plain',lowerDock:'none',native:false,other:false})
+  assert.ok(restored.rows.slice(1).every(row => row.lowerDock === 'block' && !row.native && !row.other))
   const remote = events.filter(e => e.method === 'Network.requestWillBeSent' && !/^file:/.test(e.params.request.url))
   const problems = events.filter(e => e.method === 'Runtime.exceptionThrown' ||
     e.method === 'Runtime.consoleAPICalled' && ['error','warning'].includes(e.params.type) ||
@@ -246,7 +221,7 @@ try {
   assert.deepEqual(problems, [])
   writeFileSync(join(out,'chrome-layout-audit.json'), JSON.stringify({
     browser:browser.product, page:'dist/preview.html', before, cases, liveResize, sidebars,
-    replacement:replacement.rows[0], fallback:fallback.result.value,
+    replacement:replacement.rows[0], fallback:fallback.result.value, restored:restored.rows[0],
     remoteRequests:remote.length, consoleProblems:problems.length,
   },null,2) + '\n')
   console.log('PASS ' + browser.product + ': ' + cases.length + ' screenshots, ' + cases.reduce((n,x) => n+x.rows.length,0) + ' layouts, 36 live resize + 18 sidebar layouts, card replacement, theme fallback, 0 remote page requests, 0 console problems')

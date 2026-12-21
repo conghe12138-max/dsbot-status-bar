@@ -1,36 +1,36 @@
+/* Match InputBar's lower dock and the slot renderer's list wrappers.
+   Fail closed for unfamiliar structure; expose only this plugin's item. */
+[data-composer-seat] [data-composer-dock]:has(> [data-slot="conversation.composer.dock"] > [data-slot-item] > [data-dsbs-metrics]) {
+  display: block !important;
+  box-sizing: border-box;
+  width: 100%; min-height: 0; margin-block: 4px 0; padding: 0;
+}
+[data-composer-seat] [data-composer-dock]:has(> [data-slot="conversation.composer.dock"] > [data-slot-item] > [data-dsbs-metrics])
+  > :not([data-slot="conversation.composer.dock"]),
+[data-composer-seat] [data-composer-dock] > [data-slot="conversation.composer.dock"]:has(> [data-slot-item] > [data-dsbs-metrics])
+  > :not([data-slot-item]:has(> [data-dsbs-metrics])) {
+  display: none !important;
+}
 [data-dsbs-metrics] {
-  display: block; min-width: 0; color: var(--bt-ink, inherit);
-  font: 12px/1.2 system-ui, sans-serif; font-variant-numeric: tabular-nums;
+  display: block; min-width: 0; contain: inline-size; color: var(--dsw-alias-label-tertiary, inherit);
+  font: inherit; font-size: 12px; line-height: 20px; font-variant-numeric: tabular-nums;
 }
 [data-dsbs-metrics] .dsbs-frame {
   container: dsbs / inline-size;
-  width: var(--dsbs-width, min(992px, max(0px, calc(100% - 32px))));
+  width: var(--dsbs-width, 100%);
   margin-left: var(--dsbs-left, auto); margin-right: auto;
 }
 [data-dsbs-metrics] .rail {
-  display: flex; align-items: center; justify-content: center;
-  height: 28px; box-sizing: border-box; padding: 0 10px; gap: clamp(6px, 2cqi, 16px);
-  white-space: nowrap; border-radius: 14px;
-  background: var(--bt-glass-bg, transparent);
-  border: .5px solid var(--bt-glass-rim, transparent);
-  box-shadow: var(--bt-glass-shadow, none);
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+  min-height: 20px; white-space: nowrap; box-sizing: border-box; overflow: hidden;
+  background: transparent; border: 0; box-shadow: none;
 }
-[data-dsbs-metrics] .rail > span { overflow: hidden; text-overflow: ellipsis }
-[data-dsbs-metrics] .small { display: none }
-[data-dsbs-metrics] .context { flex-shrink: 0 }
-[data-dsbs-metrics] i {
-  display: inline-block; vertical-align: middle; margin-right: 4px;
-  width: 14px; height: 14px; border-radius: 50%;
-  background: conic-gradient(var(--bt-accent, #4d6bfe) var(--fill), var(--bt-glass-rim, #8884) 0);
-  mask: radial-gradient(circle, transparent 43%, black 46%);
+[data-dsbs-metrics] .rail > span,
+[data-dsbs-metrics] :is(.speed, .hit) {
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
 }
-@container dsbs (max-width: 640px) {
-  [data-dsbs-metrics] :is(.caption,.full) { display: none }
-  [data-dsbs-metrics] .small { display: inline }
-}
-@container dsbs (max-width: 460px) {
-  [data-dsbs-metrics] .speed { display: none }
-}
-@container dsbs (max-width: 360px) {
-  [data-dsbs-metrics] .hit { display: none }
+[data-dsbs-metrics] .dsbs-icon { width: 14px; height: 14px; flex: none }
+[data-dsbs-metrics] .dsbs-track { opacity: .26 }
+@container dsbs (max-width: 320px) {
+  [data-dsbs-metrics] :is(.speed, .hit) { display: none }
 }

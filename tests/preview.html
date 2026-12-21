@@ -7,14 +7,14 @@
 <style>
 /* DS Bot 0.4.13 client.js:43382,43386 — glass token fixture */
 body {
-  --bt-ink:#141414; --bt-main:#fcfcfc;
+  --dsw-alias-label-tertiary:#606060; --bt-ink:#141414; --bt-main:#fcfcfc;
   --bt-glass-bg:color-mix(in srgb,var(--bt-main) 78%,transparent);
   --bt-glass-rim:rgba(20,20,20,.09);
   --bt-glass-shadow:0 8px 28px -6px rgba(0,0,0,.08),0 2px 6px -1px rgba(0,0,0,.04),inset 0 1px 0 rgba(255,255,255,.82);
   background:var(--bt-main); color:var(--bt-ink); margin:0; font:14px system-ui;
 }
 body[data-ds-dark-theme] {
-  --bt-ink:#f2f2f2; --bt-main:#141414;
+  --dsw-alias-label-tertiary:#a3a3a3; --bt-ink:#f2f2f2; --bt-main:#141414;
   --bt-glass-bg:color-mix(in srgb,var(--bt-main) 74%,transparent);
   --bt-glass-rim:rgba(255,255,255,.11);
   --bt-glass-shadow:0 12px 32px -6px rgba(0,0,0,.42),0 2px 8px -1px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.12);
@@ -45,9 +45,6 @@ section { min-width:0; margin:16px 0; display:grid; gap:6px }
 [data-input-scroll] { min-width:0; width:100%; white-space:pre-wrap; overflow-wrap:anywhere }
 [data-composer-dock] { display:none!important }
 /* BAR */
-/* Before-fix geometry only: original full dock width and spread metrics. */
-[data-fixture-before] [data-dsbs-metrics] .dsbs-frame { width:100%; margin:0 }
-[data-fixture-before] [data-dsbs-metrics] .rail { justify-content:space-between; padding-inline:8px; gap:6px }
 </style>
 <main>
 <div class="fixture-toolbar"><button type="button" id="theme">切换明暗</button>
@@ -56,10 +53,11 @@ section { min-width:0; margin:16px 0; display:grid; gap:6px }
 <script>
 /* SHARED */
 const h = (tag, attrs, ...children) => {
-  const el = document.createElement(tag)
+  const svg = ['svg','path','circle'].includes(tag)
+  const el = svg ? document.createElementNS('http://www.w3.org/2000/svg',tag) : document.createElement(tag)
   for (const [k,v] of Object.entries(attrs)) {
-    if (k === 'style') el.style.setProperty('--fill', v['--fill'])
-    else if (k !== 'key' && k !== 'ref') el.setAttribute(k === 'className' ? 'class' : k,v)
+    const svgAttrs = {strokeWidth:'stroke-width',strokeDasharray:'stroke-dasharray',strokeLinecap:'stroke-linecap',strokeLinejoin:'stroke-linejoin'}
+    if (k !== 'key' && k !== 'ref') el.setAttribute(k === 'className' ? 'class' : svgAttrs[k] || k,v)
   }
   el.append(...children.filter(x => x != null))
   return el
@@ -91,14 +89,21 @@ for (const [id, title] of [
     h('div', {'data-composer-seat':''},
       h('div', { className:'fixture-dock', 'data-slot':'conversation.input.dock' },
         h('div', { className:'fixture-tabs' }, '输入工具', h('span', { className:'fixture-tail' }, 'Bot')),
-        queued ? h('div', { className:'fixture-queue' }, '已排队：下一条消息') : null, row),
+        queued ? h('div', { className:'fixture-queue' }, '已排队：下一条消息') : null),
       h('div', {className:'fixture-composer-host'},
         h('div', {'data-composer-card':'','data-bt-composer':'',...(multiline ? {'data-multiline':''} : {})},
           attachment ? h('div',{className:'fixture-attachment'},'附件：角色动作预览_第01版.png') : null,
-          h('div', {'data-input-scroll':''}, multiline ? '第一行：描述动作\n第二行：补充节奏\n第三行：提交备注' : '＋　发送消息…'))),
-      h('div', {'data-composer-dock':''}, '下方原生行')))
+          h('div', {'data-input-scroll':''}, multiline ? '第一行：描述动作\n第二行：补充节奏\n第三行：提交备注' : '＋　发送消息…')),
+        h('div', {'data-composer-dock':''},
+          h('span', {'data-slot':'conversation.composer.dock',style:'display:contents'},
+            h('span', {'data-slot-item':'',style:'display:contents'}, h('span', {className:'fixture-other'}, '其他插槽内容')),
+            h('span', {'data-slot-item':'',style:'display:contents'}, ...before ? [] : [row])),
+          h('button', {className:'fixture-native-ring'}, '原装圆环')))))
   main.append(stack)
-  if (!before) alignBar(row, id)
+  if (!before) {
+    const stop = alignBar(row, id)
+    if (id === 'plain') window.fixtureUnload = () => { stop(); row.remove(); return row.style.cssText }
+  }
 }
 </script>
 </html>
