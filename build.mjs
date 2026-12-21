@@ -1,25 +1,26 @@
-import { mkdir, readFile, writeFile, copyFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 const path = file => new URL(file, import.meta.url)
-const read = file => readFile(path(file), 'utf8')
+// Normalize line endings so Windows checkouts and Git archives build identical bytes.
+const read = async file => (await readFile(path(file), 'utf8')).replace(/\r\n/g, '\n')
 const out = 'dist/dsbot-status-bar/'
 await mkdir(path(out + 'lib/'), { recursive: true })
 for (const file of ['package.json', 'cordis.patch.yml', 'README.md']) {
-  await copyFile(path(file), path(out + file))
+  await writeFile(path(out + file), await read(file))
 }
-await copyFile(path('src/index.js'), path(out + 'lib/index.js'))
+await writeFile(path(out + 'lib/index.js'), await read('src/index.js'))
 
 // Only these local named exports are bundled; no dependency resolution or network.
 const source = async file => (await read('src/' + file + '.js'))
-  .replace(/^import \{ contracts, display \} from '\.\/metrics\.js'$/m, '')
+  .replace(/^import \{ [\w, ]+ \} from '\.\/(?:metrics|view)\.js'$/gm, '')
   .replace(/^export (?=function |const )/gm, '')
-const shared = await source('metrics') + '\n' + await source('view') + '\n' + await source('align')
+const shared = await source('metrics') + '\n' + await source('view') + '\n' + await source('align') + '\n' + await source('details')
 const css = await read('src/bar.css')
 const client = `window.__ModuleLoader__.load({
   id: 'dsbot-status-bar',
   factory(require) {
     ${shared}
     ${await source('client')}
-    const plugin = createPlugin(require('react'), summarize, renderBar, visibleSpeed, alignBar, ${JSON.stringify(css)})
+    const plugin = createPlugin(require('react'), summarize, renderBar, visibleSpeed, detailInputs, alignBar, mountDetails, ${JSON.stringify(css)})
     return Object.defineProperty(plugin, Symbol.toStringTag, {value: 'Module'})
   }
 })`

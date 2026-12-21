@@ -1,12 +1,24 @@
 // Factory receives host React, projection contract and scoped CSS at build time.
-export function createPlugin({ createElement: h, memo, useRef, useLayoutEffect }, summarize, renderBar, visibleSpeed, alignBar, css) {
+export function createPlugin({ createElement: h, memo, useRef, useLayoutEffect }, summarize, renderBar, visibleSpeed, detailInputs, alignBar, mountDetails, css) {
   const dock = 'conversation.composer.dock'
   const inputDock = 'conversation.input.dock'
   const left = 'conversation.input.left'
 
   const DisplayBar = memo(function DisplayBar({ sessionId, ...values }) {
     const ref = useRef(null)
-    useLayoutEffect(() => ref.current ? alignBar(ref.current, sessionId) : undefined, [sessionId])
+    const detail = useRef(null)
+    useLayoutEffect(() => {
+      if (!ref.current) return undefined
+      const unalign = alignBar(ref.current, sessionId)
+      const controller = mountDetails(ref.current)
+      detail.current = controller
+      return () => {
+        controller.destroy()
+        detail.current = null
+        unalign()
+      }
+    }, [sessionId])
+    useLayoutEffect(() => detail.current?.update(values))
     return renderBar(h, values, ref)
   })
 
@@ -14,8 +26,10 @@ export function createPlugin({ createElement: h, memo, useRef, useLayoutEffect }
     const sessionStats = useProjection('sessionStats')
     const tokenUsage = useProjection('tokenUsage')
     const contextPressure = useProjection('contextPressure')
-    const values = summarize({ sessionStats, tokenUsage, contextPressure })
-    return h(DisplayBar, { sessionId, ...values, speed: visibleSpeed(values.speed) })
+    const contextBreakdown = useProjection('contextBreakdown')
+    const projections = { sessionStats, tokenUsage, contextPressure, contextBreakdown }
+    const values = summarize(projections)
+    return h(DisplayBar, { sessionId, ...values, ...detailInputs(projections,values), speed:visibleSpeed(values.speed) })
   }
 
   function Entry(props) {

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
 
-const [, , npmCli, evidence = 'evidence/stage4-native-bottom-bar'] = process.argv
+const [, , npmCli, evidence = 'evidence/stage5-clickable-details'] = process.argv
 assert.ok(npmCli, 'Usage: node tests/package-audit.mjs <npm-cli.js> [evidence directory]')
 const dist = resolve('dist')
 const staging = join(dist,'dsbot-status-bar')
@@ -81,6 +81,7 @@ try {
   assert.deepEqual(installedHashes,stagedHashes)
   const pkg = JSON.parse(readFileSync(join(installed,'package.json'),'utf8'))
   assert.equal(pkg.name,'dsbot-status-bar')
+  assert.equal(pkg.version,'0.1.0-alpha.3')
   assert.equal(pkg.dependencies,undefined)
   assert.equal(pkg.private,true)
   assert.equal(pkg.exports['./client'],'./lib/client.js')
@@ -104,7 +105,8 @@ try {
   assert.deepEqual(restored,baseline)
 
   const file = join(dist,npm[0].filename)
-  renameSync(candidate,file)
+  if (existsSync(file)) assert.equal(hash(file),hash(candidate),'Existing candidate differs; no overwrite')
+  else renameSync(candidate,file)
   const sha256 = hash(file)
   writeFileSync(join(out,'package-audit.json'),JSON.stringify({
     mode:'isolated simulated install and lifecycle; no real DSH manager or host',

@@ -45,6 +45,14 @@ section { min-width:0; margin:16px 0; display:grid; gap:6px }
 [data-input-scroll] { min-width:0; width:100%; white-space:pre-wrap; overflow-wrap:anywhere }
 [data-composer-dock] { display:none!important }
 /* BAR */
+main[data-fixture-interaction] { display:flex; min-height:100dvh; flex-direction:column; box-sizing:border-box }
+main[data-fixture-interaction] [data-fixture]:not([data-fixture="plain"]) { display:none }
+main[data-fixture-interaction] [data-fixture="plain"] { margin-top:auto; margin-bottom:12px }
+main[data-fixture-interaction] [data-composer-seat] { overflow:hidden }
+main[data-fixture-interaction] [data-composer-dock] { transform:translateZ(0) }
+body[data-ds-dark-theme] { --dsw-specific-menu:#262626; --dsw-alias-label-secondary:#eee }
+body:not([data-ds-dark-theme]) { --dsw-specific-menu:#fcfcfc; --dsw-alias-label-secondary:#333 }
+
 </style>
 <main>
 <div class="fixture-toolbar"><button type="button" id="theme">切换明暗</button>
@@ -56,7 +64,7 @@ const h = (tag, attrs, ...children) => {
   const svg = ['svg','path','circle'].includes(tag)
   const el = svg ? document.createElementNS('http://www.w3.org/2000/svg',tag) : document.createElement(tag)
   for (const [k,v] of Object.entries(attrs)) {
-    const svgAttrs = {strokeWidth:'stroke-width',strokeDasharray:'stroke-dasharray',strokeLinecap:'stroke-linecap',strokeLinejoin:'stroke-linejoin'}
+    const svgAttrs = {vectorEffect:'vector-effect',strokeWidth:'stroke-width',strokeDasharray:'stroke-dasharray',strokeLinecap:'stroke-linecap',strokeLinejoin:'stroke-linejoin'}
     if (k !== 'key' && k !== 'ref') el.setAttribute(k === 'className' ? 'class' : svgAttrs[k] || k,v)
   }
   el.append(...children.filter(x => x != null))
@@ -69,10 +77,12 @@ const main = document.querySelector('main')
 document.querySelector('#sidebar').onclick = () => main.toggleAttribute('data-sidebar')
 const before = query.get('layout') === 'before'
 main.toggleAttribute('data-fixture-before', before)
+main.toggleAttribute('data-fixture-interaction',query.get('layout') === 'interaction')
 const projections = {
-  sessionStats:{turns:12,steps:36,decodeTokens:96,decodeMs:2000},
+  sessionStats:{turns:12,steps:36,decodeTokens:96,decodeMs:2000,llmMs:45210,toolMs:124000,ttftMs:3200,ttftSteps:4},
   tokenUsage:{uncachedInputTokens:10000,cacheReadTokens:85000,cacheWriteTokens:5000,outputTokens:907166},
   contextPressure:{projectedTokens:84,contextWindow:200},
+  contextBreakdown:{systemTokens:15,toolsTokens:28,messageTokens:41},
 }
 for (const [id, title] of [
   ['plain','普通输入'], ['multiline','多行输入'], ['attachment','带附件'],
@@ -82,7 +92,11 @@ for (const [id, title] of [
   const attachment = id === 'attachment' || id === 'combined'
   const queued = id === 'queued' || id === 'combined'
   const approval = id === 'approval' || id === 'combined'
-  const row = renderBar(h, summarize(projections))
+  const model = data => {
+    const summary = summarize(data)
+    return {...summary,...detailInputs(data,summary)}
+  }
+  let row = renderBar(h, model(projections))
   const stack = h('section', { 'data-fixture':id, 'data-conversation-content':'', 'data-conversation-session':id },
     h('div', {className:'fixture-title'}, title),
     approval ? h('div', { className:'fixture-approval' }, '待审批：是否允许在本地生成预览？') : null,
@@ -101,8 +115,30 @@ for (const [id, title] of [
           h('button', {className:'fixture-native-ring'}, '原装圆环')))))
   main.append(stack)
   if (!before) {
-    const stop = alignBar(row, id)
-    if (id === 'plain') window.fixtureUnload = () => { stop(); row.remove(); return row.style.cssText }
+    let stop, controller
+    const mount = (session, data) => {
+      stop = alignBar(row, session)
+      controller = mountDetails(row)
+      controller.update(model(data))
+    }
+    const unmount = () => { controller.destroy(); stop() }
+    mount(id, projections)
+    if (id === 'plain') {
+      window.fixtureUnload = () => { unmount(); row.remove(); return row.style.cssText }
+      window.fixtureUpdate = data => {
+        const old = row
+        unmount()
+        row = renderBar(h, model(data))
+        old.replaceWith(row)
+        mount(stack.dataset.conversationSession, data)
+      }
+      window.fixtureInvalidate = () => controller.update(model({}))
+      window.fixtureSample = projections
+      window.fixtureSwitch = (session, data) => {
+        stack.dataset.conversationSession = session
+        window.fixtureUpdate(data)
+      }
+    }
   }
 }
 </script>

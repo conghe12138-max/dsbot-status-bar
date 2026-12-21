@@ -3,8 +3,9 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { pathToFileURL } from 'node:url'
-import { display, contracts, summarize } from '../src/metrics.js'
+import { display, contracts, summarize, detailInputs, detailHit, duration } from '../src/metrics.js'
 import { renderBar, visibleSpeed } from '../src/view.js'
+import { getDetails } from '../src/details.js'
 import { alignBar } from '../src/align.js'
 const bundle = pathToFileURL(resolve(process.argv[2] || 'dist/dsbot-status-bar') + '/')
 const { apply } = await import(new URL('lib/index.js', bundle))
@@ -61,21 +62,48 @@ assert.equal(hit(0, 99, 0), 100)
 assert.equal(hit(1, 0, 0), 0)
 assert.equal(hit(Number.MAX_VALUE, Number.MAX_VALUE, 0), undefined)
 
+const detailModel = data => {
+  const summary = summarize(data)
+  return {...summary,...detailInputs(data,summary)}
+}
+assert.deepEqual([0,1550,59900,60000,124400].map(duration),['0 秒','1.6 秒','59.9 秒','1 分 0 秒','2 分 4 秒'])
+for (const key of ['activity','usage','context']) assert.equal(getDetails(key,detailModel({})),undefined)
+assert.equal(getDetails('activity',detailModel({sessionStats:{steps:1,llmMs:0}})),undefined)
+const times = getDetails('activity',detailModel({...fixed,sessionStats:{...fixed.sessionStats,llmMs:45100,toolMs:124100,ttftMs:0,ttftSteps:2}}))
+assert.equal(times.headline,'2 轮 3 步')
+assert.deepEqual(times.rows.map(x=>x[1]),['45.1 秒','2 分 4 秒','0 秒','200 tok/s'])
+assert.deepEqual([detailHit(1,999,0),detailHit(1,99999,0),detailHit(1,1e20,0),detailHit(0,100,0),detailHit(0,0,0),detailHit(1,0,0)],['99.9%','99.999%','99.' + '9'.repeat(18) + '%','100%',undefined,'0%'])
+assert.match(detailHit(Number.MIN_VALUE,Number.MAX_VALUE,0),/^99\.9+%$/)
+const zeroUsage = getDetails('usage',detailModel({tokenUsage:{uncachedInputTokens:0,cacheReadTokens:0,cacheWriteTokens:0,outputTokens:0}}))
+assert.equal(zeroUsage.headline,'0 tok')
+assert.deepEqual(zeroUsage.rows,[['未缓存输入','0 tok'],['缓存读取','0 tok'],['输出','0 tok']])
+assert.equal(getDetails('usage',detailModel({tokenUsage:{uncachedInputTokens:0,cacheReadTokens:0,cacheWriteTokens:0,outputTokens:1e20}})).headline,'100,000,000,000,000,000,000 tok')
+const pressure = {contextPressure:{projectedTokens:250000,pressureTokens:1,contextWindow:200000}}
+assert.deepEqual(getDetails('context',detailModel(pressure)),{title:'上下文已用',headline:'~250K / 200K',percent:100,segments:[['total',100]],rows:[]})
+const withParts = (...[systemTokens,toolsTokens,messageTokens]) => getDetails('context',detailModel({...pressure,contextBreakdown:{systemTokens,toolsTokens,messageTokens}}))
+assert.deepEqual(withParts(0,0,0).rows.map(x=>x[1]),['~0','~0','~0'])
+assert.deepEqual(withParts(0,0,0).segments,[['total',100]])
+assert.deepEqual(withParts(1,undefined,0).rows,[])
+assert.deepEqual(withParts(Number.MAX_VALUE,Number.MAX_VALUE,0).segments,[['system',50],['tools',50]])
+assert.deepEqual(withParts(1,2,1).segments,[['system',25],['tools',50],['messages',25]])
+assert.deepEqual(getDetails('context',detailModel({contextPressure:{projectedTokens:0,pressureTokens:80,contextWindow:100},contextBreakdown:{systemTokens:10,toolsTokens:20,messageTokens:30}})).segments,[])
+console.log('PASS 18 detail checks: timing, missing and zero values, exact large counts, near-full cache, context fallback and segments')
+
 const h = (type, props, ...children) => ({ type, props, children })
 const aria = node => node.props['aria-label']
 const rail = node => node.children[0].children[0].children
 assert.deepEqual([0, 8.26, 10.49, 10.5, undefined].map(visibleSpeed), [0, 8.3, 10, 11, undefined])
 const sample = renderBar(h, { ...zero, hit:0 })
 assert.match(aria(sample), /0 轮 0 步，均速 0 tok\/s，Token 0，命中 0%，上下文 0%/)
-assert.equal(rail(sample)[2].children[1], '0%')
+assert.equal(rail(sample)[2].children[1].children[0], '0%')
 const over = renderBar(h, summarize({ ...fixed, contextPressure:{projectedTokens:Number.MAX_VALUE, contextWindow:1} }))
 assert.match(aria(over), /上下文 100%/)
 assert.equal(rail(over)[2].children[0].children[1].props.strokeDasharray, '100 100')
-assert.equal(rail(over)[2].children[1], '100%')
+assert.equal(rail(over)[2].children[1].children[0], '100%')
 const combined = renderBar(h, { ...expected, tokens:1007166 })
-assert.equal(rail(combined)[1].children[1], '1M tok')
+assert.equal(rail(combined)[1].children[1].children[0], '1M tok')
 assert.match(aria(combined),/Token 1,007,166，/)
-assert.equal(rail(renderBar(h,empty))[2].children[1], '—')
+assert.equal(rail(renderBar(h,empty))[2].children[1].children[0], '—')
 const read = file => readFileSync(new URL('../dist/' + file, import.meta.url), 'utf8')
 const html = read('preview.html')
 assert.ok(html.includes('@container dsbs'))
@@ -242,7 +270,7 @@ assert.equal(win.mounts, 1)
 assert.equal(styles.size, 1)
 assert.equal(win.render(undefined), null)
 assert.match(win.render('A'), /2 轮 3 步，均速 200 tok\/s，Token 150，命中 30%，上下文 40%/)
-assert.deepEqual(win.reads, ['sessionStats','tokenUsage','contextPressure'])
+assert.deepEqual(win.reads, ['sessionStats','tokenUsage','contextPressure','contextBreakdown'])
 const beforeStream = win.count
 for (let i = 0; i < 1000; i++) {
   win.snapshots.set('A', { ...fixed, sessionStats:{ ...fixed.sessionStats, decodeMs:3000 + i % 2 / 100 } })
