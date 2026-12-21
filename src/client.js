@@ -1,6 +1,7 @@
 // Factory receives host React, projection contract and scoped CSS at build time.
 export function createPlugin({ createElement: h, memo, useRef, useLayoutEffect }, summarize, renderBar, visibleSpeed, alignBar, css) {
-  const dock = 'conversation.input.dock'
+  const dock = 'conversation.composer.dock'
+  const inputDock = 'conversation.input.dock'
   const left = 'conversation.input.left'
 
   const DisplayBar = memo(function DisplayBar({ sessionId, ...values }) {
@@ -32,7 +33,7 @@ export function createPlugin({ createElement: h, memo, useRef, useLayoutEffect }
       queueMicrotask(() => {
         pending = false
         if (closed) return
-        const bot = owns(left, 'bot-plus') && owns(dock, 'bot-tail')
+        const bot = owns(left, 'bot-plus') && owns(inputDock, 'bot-tail')
         if (bot && !release) {
           release = slots.register({ name: dock, id: 'dsbot-status-bar.metrics', order: 30 }, Entry)
         } else if (!bot && release) {
@@ -42,7 +43,7 @@ export function createPlugin({ createElement: h, memo, useRef, useLayoutEffect }
       })
     }
     const offLeft = slots.subscribe(left, schedule)
-    const offDock = slots.subscribe(dock, schedule)
+    const offDock = slots.subscribe(inputDock, schedule)
     schedule()
     return () => {
       if (closed) return

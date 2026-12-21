@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
 
-const [, , npmCli, evidence = 'evidence/stage2-implementation'] = process.argv
+const [, , npmCli, evidence = 'evidence/stage4-native-bottom-bar'] = process.argv
 assert.ok(npmCli, 'Usage: node tests/package-audit.mjs <npm-cli.js> [evidence directory]')
 const dist = resolve('dist')
 const staging = join(dist,'dsbot-status-bar')
@@ -108,7 +108,7 @@ try {
   const sha256 = hash(file)
   writeFileSync(join(out,'package-audit.json'),JSON.stringify({
     mode:'isolated simulated install and lifecycle; no real DSH manager or host',
-    file,sha256,entries:members,stagedHashes,installedHashes,baseline,restored,exits,
+    file,bytes:npm[0].size,sha256,entries:members,stagedHashes,installedHashes,baseline,restored,exits,
   },null,2)+'\n')
   process.stdout.write(mounted)
   console.log('PASS package: 5 byte-identical entries, isolated install/lifecycle/uninstall, 2/2 baseline file hashes restored')
