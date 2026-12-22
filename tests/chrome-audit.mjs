@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-const [, , chrome, destination = 'evidence/stage5-clickable-details'] = process.argv
+const [, , chrome, destination = 'evidence/chrome-audit'] = process.argv
 assert.ok(chrome, 'Usage: node tests/chrome-audit.mjs <chrome executable> [evidence directory]')
 const out = resolve(destination)
 mkdirSync(out, {recursive:true})
@@ -91,6 +91,35 @@ function pageAudit() {
         obstacles:[...stack.querySelectorAll('.fixture-approval,.fixture-queue,.fixture-attachment')].map(box)}
     })}
 }
+function alpha2Artwork() {
+  const baseline = 'bfa441c08d955b88569854740219d634e140cf3d'
+  const git = (args, input) => {
+    const result = spawnSync('git',args,{input,timeout:5000,encoding:'utf8',windowsHide:true})
+    if (result.error) throw result.error
+    return result
+  }
+  const top = git(['rev-parse','--show-toplevel'])
+  if (top.status !== 0) {
+    if (!existsSync('.git') && top.status === 128 && /^fatal: not a git repository\b/im.test(top.stderr)) {
+      return {reason:'source snapshot without Git metadata'}
+    }
+    assert.equal(top.status,0,top.stderr)
+  }
+  if (realpathSync(top.stdout.trim()) !== realpathSync('.')) {
+    assert.ok(!existsSync('.git'),'unexpected Git worktree root')
+    return {reason:'source snapshot nested under another checkout'}
+  }
+  const object = git(['cat-file','--batch-check'],baseline + '\n')
+  assert.equal(object.status,0,object.stderr)
+  if (object.stdout.trim() === baseline + ' missing') return {reason:'alpha.2 commit missing'}
+  assert.match(object.stdout.trim(),new RegExp('^' + baseline + ' commit [0-9]+$'))
+  const show = git(['show',baseline + ':src/view.js'])
+  assert.equal(show.status,0,show.stderr)
+  const legacy = show.stdout.match(/function icon[\s\S]*?(?=export function renderBar)/)?.[0]
+  assert.ok(legacy,'alpha.2 icon factory not found')
+  return {legacy}
+}
+
 const cutoff = setTimeout(() => {
   abort(new Error('Chrome audit exceeded 110 seconds'))
   child.kill()
@@ -348,18 +377,19 @@ try {
   verify(constrained?.scroll > constrained?.client && constrained.panel.bottom<=constrained.card.top-7.9,'severely constrained surface scrolls above card')
   await resize(1024,720)
   await navigate('light',false,true)
-  // Reproduce the exact alpha.2 icon function from the pinned branch base.
-  const base = spawnSync('git',['show','bfa441c08d955b88569854740219d634e140cf3d:src/view.js'],{timeout:5000,encoding:'utf8',windowsHide:true})
-  assert.equal(base.status,0, base.stderr)
-  const legacy = base.stdout.match(/function icon[\s\S]*?(?=export function renderBar)/)?.[0]
-  assert.ok(legacy)
-  icons.push(...await evaluate('(() => {' + legacy + String.raw`
+  const history = alpha2Artwork()
+  const historicalComparison = history.legacy
+    ? {status:'passed'} : {status:'skipped',reason:history.reason}
+  if (!history.legacy) console.log('SKIP alpha.2 historical comparison: ' + history.reason)
+  icons.push(...await evaluate('(() => {const hasHistory = ' + Boolean(history.legacy) + ';' + (history.legacy ?? '') + String.raw`
     const track = document.querySelector('[data-fixture="plain"] .rail')
-    const comparison = document.createElement('article')
-    comparison.setAttribute('data-dsbs-metrics','')
-    comparison.style.cssText = 'position:absolute;inset:70px 32px auto;padding:16px;font:14px system-ui;border:1px solid #aaa;border-radius:12px'
-    const title = document.createElement('h2'); title.textContent = '三图标放大对照：alpha.2 → alpha.3（DSH 原生规格）'; comparison.append(title)
-    document.body.append(comparison)
+    const comparison = hasHistory ? document.createElement('article') : null
+    if (comparison) {
+      comparison.setAttribute('data-dsbs-metrics','')
+      comparison.style.cssText = 'position:absolute;inset:70px 32px auto;padding:16px;font:14px system-ui;border:1px solid #aaa;border-radius:12px'
+      const title = document.createElement('h2'); title.textContent = '三图标放大对照：alpha.2 → 0.1.0（DSH 原生规格）'; comparison.append(title)
+      document.body.append(comparison)
+    }
     const measure = (svg, node) => {
       const r=svg.getBoundingClientRect(), text=document.createRange()
       text.selectNodeContents(node)
@@ -372,6 +402,8 @@ try {
     }
     return ['activity','usage','context'].map((kind,i) => {
       const btn=track.querySelector('.'+kind), svg=btn.querySelector('svg'), read=btn.querySelector('.dsbs-reading')
+      const current=measure(svg,read)
+      if (!hasHistory) return {kind,before:null,current}
       const row=document.createElement('div')
       row.style.cssText='display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:12px 0'
       comparison.append(row)
@@ -398,8 +430,7 @@ try {
       const oldTrack=beforeIcon.querySelector('.dsbs-track')
       if (oldTrack) { oldTrack.style.stroke='currentColor'; oldTrack.style.opacity='.26' }
       const before=attach(beforeIcon,'alpha.2')
-      const current=measure(svg,read)
-      attach(svg.cloneNode(true),'alpha.3',current)
+      attach(svg.cloneNode(true),'0.1.0',current)
       return {kind,before,current}
     })
   })()`))
@@ -408,10 +439,10 @@ try {
     verify(current.viewBox===(kind==='context'?'0 0 14 14':'0 0 16 16') &&
       current.stroke===(kind==='context'?2:1) &&
       (kind==='context'||current.vector==='non-scaling-stroke'),'native icon geometry '+kind)
-    if (kind==='activity') verify(current.renderedPath[1]>before.renderedPath[1],'native gauge is taller')
-    if (kind==='usage') verify(Math.abs(current.renderedPath[1]-icons[0].current.renderedPath[1])<2.5,'native glyph path heights closer')
+    if (before && kind==='activity') verify(current.renderedPath[1]>before.renderedPath[1],'native gauge is taller')
+    if (before && kind==='usage') verify(Math.abs(current.renderedPath[1]-icons[0].current.renderedPath[1])<2.5,'native glyph path heights closer')
   }
-  await picture('icons-magnified-before-after.png')
+  if (history.legacy) await picture('icons-magnified-before-after.png')
 
   const remote = events.filter(e => e.method === 'Network.requestWillBeSent' && !/^file:/.test(e.params.request.url))
   const problems = events.filter(e => e.method === 'Runtime.exceptionThrown' ||
@@ -422,7 +453,7 @@ try {
   writeFileSync(join(out,'chrome-layout-audit.json'), JSON.stringify({
     browser:browser.product, page:'dist/preview.html', before, cases, liveResize, sidebars,
     replacement:replacement.rows[0], fallback:fallback.result.value, restored:restored.rows[0],
-    remoteRequests:remote.length, consoleProblems:problems.length, panels, interactionAssertions, icons,
+    remoteRequests:remote.length, consoleProblems:problems.length, panels, interactionAssertions, icons, historicalComparison,
   },null,2) + '\n')
   console.log('PASS ' + browser.product + ': ' + cases.length + ' rail screenshots, ' + panels.length + ' panel layouts, ' + interactionAssertions + ' interaction assertions, ' + cases.reduce((n,x) => n+x.rows.length,0) + ' layouts, 36 live resize + 18 sidebar layouts, card replacement, theme fallback, 0 remote page requests, 0 console problems')
 } finally {

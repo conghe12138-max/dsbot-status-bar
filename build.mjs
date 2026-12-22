@@ -4,10 +4,11 @@ const path = file => new URL(file, import.meta.url)
 const read = async file => (await readFile(path(file), 'utf8')).replace(/\r\n/g, '\n')
 const out = 'dist/dsbot-status-bar/'
 await mkdir(path(out + 'lib/'), { recursive: true })
-for (const file of ['package.json', 'cordis.patch.yml', 'README.md']) {
+await mkdir(path('lib/'), { recursive: true })
+for (const file of ['package.json', 'cordis.patch.yml', 'README.md', 'LICENSE']) {
   await writeFile(path(out + file), await read(file))
 }
-await writeFile(path(out + 'lib/index.js'), await read('src/index.js'))
+const index = await read('src/index.js')
 
 // Only these local named exports are bundled; no dependency resolution or network.
 const source = async file => (await read('src/' + file + '.js'))
@@ -24,9 +25,12 @@ const client = `window.__ModuleLoader__.load({
     return Object.defineProperty(plugin, Symbol.toStringTag, {value: 'Module'})
   }
 })`
-await writeFile(path(out + 'lib/client.js'), client)
+for (const [name, content] of [['index.js',index],['client.js',client]]) {
+  await writeFile(path('lib/' + name), content)
+  await writeFile(path(out + 'lib/' + name), content)
+}
 const preview = (await read('tests/preview.html'))
   .replace('/* BAR */', () => css)
   .replace('/* SHARED */', () => shared)
 await writeFile(path('dist/preview.html'), preview)
-console.log('Built ' + out + ' and dist/preview.html')
+console.log('Built lib/, ' + out + ' and dist/preview.html')
