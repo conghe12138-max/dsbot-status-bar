@@ -1,0 +1,443 @@
+import assert from 'node:assert/strict'
+import { spawn, spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const [, , chrome, destination = 'evidence/stage5-clickable-details'] = process.argv
+assert.ok(chrome, 'Usage: node tests/chrome-audit.mjs <chrome executable> [evidence directory]')
+const out = resolve(destination)
+mkdirSync(out, {recursive:true})
+mkdirSync('.tmp', {recursive:true})
+const profile = mkdtempSync(resolve('.tmp/stage2-chrome-'))
+const child = spawn(chrome, [
+  '--headless', '--remote-debugging-pipe', '--no-first-run', '--no-default-browser-check',
+  '--disable-background-networking', '--disable-component-update', '--disable-sync',
+  '--disable-extensions', '--disable-default-apps', '--proxy-server=http://127.0.0.1:9',
+  '--host-resolver-rules=MAP * ~NOTFOUND', '--disable-quic',
+  '--disable-features=MediaRouter,OptimizationHints,Translate',
+  '--user-data-dir=' + profile, 'about:blank',
+], {stdio:['ignore','ignore','pipe','pipe','pipe'], windowsHide:true})
+const closed = new Promise(resolve => child.once('close', resolve))
+let errorLog = ''
+child.stderr.on('data', buf => { errorLog = (errorLog + buf).slice(-5000) })
+const waiting = new Map(), listeners = new Set()
+let seq = 0, incoming = ''
+const sender = child.stdio[3]
+function abort(error) {
+  for (const { reject } of waiting.values()) reject(error)
+}
+child.on('error', abort)
+sender.on('error', abort)
+child.on('exit', () => abort(new Error('Chrome exited')))
+child.stdio[4].setEncoding('utf8').on('data', data => {
+  incoming += data
+  for (let end; (end = incoming.indexOf('\0')) !== -1;) {
+    const message = JSON.parse(incoming.slice(0,end))
+    incoming = incoming.slice(end+1)
+    if (message.id) {
+      const pending = waiting.get(message.id)
+      if (message.error) pending?.reject(new Error(JSON.stringify(message.error)))
+      else pending?.resolve(message.result)
+    } else for (const listener of listeners) listener(message)
+  }
+})
+function call(method, params = {}, sessionId) {
+  const id = ++seq
+  return new Promise((resolve,reject) => {
+    const timer = setTimeout(() => reject(new Error(method + ' timed out')), 12000)
+    const finish = fn => value => { clearTimeout(timer); waiting.delete(id); fn(value) }
+    waiting.set(id, {resolve:finish(resolve),reject:finish(reject)})
+    sender.write(JSON.stringify({id,method,params,sessionId}) + '\0')
+  })
+}
+function once(method, sessionId) {
+  return new Promise((resolve,reject) => {
+    const timeout = setTimeout(() => { listeners.delete(handler); reject(new Error(method + ' timed out')) }, 12000)
+    function handler(msg) {
+      if (msg.method !== method || msg.sessionId !== sessionId) return
+      clearTimeout(timeout); listeners.delete(handler); resolve()
+    }
+    listeners.add(handler)
+  })
+}
+const events = []
+listeners.add(msg => {
+  if (['Runtime.exceptionThrown','Runtime.consoleAPICalled','Log.entryAdded','Network.requestWillBeSent'].includes(msg.method)) events.push(msg)
+})
+function pageAudit() {
+  const box = el => {
+    const {x,y,width,height,right,bottom} = el.getBoundingClientRect()
+    return {x,y,width,height,right,bottom,client:el.clientWidth,scroll:el.scrollWidth}
+  }
+  const visible = el => el.getClientRects().length > 0
+  const doc = document.documentElement
+  return {viewport:innerWidth,scrollWidth:doc.scrollWidth,pageHeight:doc.scrollHeight,
+    theme:getComputedStyle(document.body).backgroundColor,
+    rows:[...document.querySelectorAll('[data-fixture]')].map(stack => {
+      const get = s => stack.querySelector(s)
+      const base = {scenario:stack.dataset.fixture,lowerDock:getComputedStyle(get('[data-composer-dock]')).display,
+        native:visible(get('.fixture-native-ring')),other:visible(get('.fixture-other'))}
+      const rail = get('.rail')
+      if (!rail) return base
+      const b = box(rail), c = box(get('[data-composer-card]')), css = getComputedStyle(rail)
+      return {...base,bar:b,card:c,input:box(get('[data-input-scroll]')),gap:b.y-c.bottom,
+        delta:{left:Math.abs(b.x-c.x),right:Math.abs(b.right-c.right),width:Math.abs(b.width-c.width)},
+        label:get('[data-dsbs-metrics]').getAttribute('aria-label'),speed:visible(get('.speed')),hit:visible(get('.hit')),
+        fill:get('.context svg circle:last-child').getAttribute('stroke-dasharray'),
+        css:[css.backgroundColor,css.borderTopWidth,css.boxShadow,css.gap,css.justifyContent,css.fontSize,css.lineHeight,css.color,css.whiteSpace],
+        items:[...rail.children].map(el => ({text:el.innerText.replace(/\s+/g,' ').trim(),
+          rect:box(el),icon:box(el.querySelector('svg')),gap:getComputedStyle(el).gap})),
+        obstacles:[...stack.querySelectorAll('.fixture-approval,.fixture-queue,.fixture-attachment')].map(box)}
+    })}
+}
+const cutoff = setTimeout(() => {
+  abort(new Error('Chrome audit exceeded 110 seconds'))
+  child.kill()
+}, 110000)
+try {
+  const browser = await call('Browser.getVersion')
+  const {targetId} = await call('Target.createTarget', {url:'about:blank'})
+  const {sessionId} = await call('Target.attachToTarget', {targetId,flatten:true})
+  const cdp = (method,params) => call(method,params,sessionId)
+  for (const domain of ['Page','Runtime','Log','Network']) await cdp(domain + '.enable')
+  await cdp('Network.setBlockedURLs', {urls:['http://*','https://*','ws://*','wss://*']})
+  const height = 1280, widths = [1440,1024,780,400,320]
+  const resize = (width, h = height) => cdp('Emulation.setDeviceMetricsOverride', {width,height:h,deviceScaleFactor:1,mobile:false})
+  async function navigate(theme, before = false, interaction = false) {
+    const url = pathToFileURL(resolve('dist/preview.html'))
+    url.searchParams.set('theme',theme)
+    if (before) url.searchParams.set('layout','before')
+    if (interaction) url.searchParams.set('layout','interaction')
+    const loaded = once('Page.loadEventFired',sessionId)
+    await Promise.all([loaded, cdp('Page.navigate',{url:url.href})])
+  }
+  async function readAudit(settle = false) {
+    const fn = '(' + pageAudit.toString() + ')()'
+    // Two frames in the test driver only, to sample after observer delivery.
+    const expression = settle ? 'new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(' + fn + '))))' : fn
+    const result = await cdp('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true})
+    assert.ok(!result.exceptionDetails, JSON.stringify(result.exceptionDetails))
+    return result.result.value
+  }
+  function aligned(audit, label) {
+    assert.equal(audit.rows.length,6)
+    for (const row of audit.rows) for (const [axis,delta] of Object.entries(row.delta)) {
+      assert.ok(delta <= 2, `${label}/${row.scenario} ${axis} error ${delta}px (bar=${JSON.stringify(row.bar)}, card=${JSON.stringify(row.card)})`)
+    }
+  }
+  const before = [], cases = []
+  for (const width of widths) {
+    await resize(width)
+    await navigate('light',true)
+    const audit = await readAudit()
+    assert.equal(audit.rows.length,6)
+    assert.ok(audit.rows.every(row => row.lowerDock === 'none' && !row.native && !row.other))
+    before.push({viewport:width,rows:audit.rows})
+  }
+  for (const theme of ['light','dark']) for (const width of widths) {
+    await resize(width)
+    await navigate(theme)
+    const audit = await readAudit(true)
+    assert.equal(audit.rows.length,6)
+    assert.equal(audit.viewport,width)
+    aligned(audit,theme + '/' + width)
+    assert.equal(audit.theme,theme === 'light' ? 'rgb(252, 252, 252)' : 'rgb(20, 20, 20)')
+    assert.ok(audit.scrollWidth <= width && audit.pageHeight <= height,
+      `${theme}/${width}: page scroll area ${audit.scrollWidth} × ${audit.pageHeight}, viewport ${width} × ${height}`)
+    for (const row of audit.rows) {
+      const msg = theme + '/' + width + '/' + row.scenario
+      assert.equal(row.label,'轮次/步数 12 轮 36 步，均速 48 tok/s，Token 1,007,166，命中 85%，上下文 42%（上下文为参考值）',msg)
+      assert.deepEqual([row.bar.height,row.gap,row.lowerDock,row.native,row.other,row.fill],[20,4,'block',false,false,'42 100'],msg)
+      assert.deepEqual(row.css,['rgba(0, 0, 0, 0)','0px','none','12px','center','12px','20px',
+        theme==='light'?'rgb(96, 96, 96)':'rgb(163, 163, 163)','nowrap'],msg)
+      for (const r of [row.bar,row.card,row.input,...row.obstacles])
+        assert.ok(r.x >= 0 && r.right <= width && r.scroll <= r.client,msg)
+      for (const r of row.obstacles) assert.ok(r.bottom <= row.bar.y || r.y >= row.bar.bottom,msg)
+      assert.deepEqual([row.speed,row.hit],[width > 320,width > 320],msg)
+      assert.deepEqual(row.items.map(x => x.text),width===320 ? ['12 轮 36 步','1M tok','42%']
+        : ['12 轮 36 步 · 48 tok/s','1M tok · 缓存命中 85%','42%'],msg)
+      assert.ok(Math.abs((row.items[0].rect.x + row.items.at(-1).rect.right) / 2 - (row.bar.x + row.bar.right) / 2) <= 1,msg)
+      for (const item of row.items) {
+        assert.deepEqual([item.icon.width,item.icon.height,item.gap],[14,14,'6px'],msg)
+        assert.ok(item.rect.x >= row.bar.x && item.rect.right <= row.bar.right,msg)
+      }
+    }
+    const shot = await cdp('Page.captureScreenshot',{format:'png',captureBeyondViewport:false})
+    const file = 'chrome-' + theme + '-' + width + '.png'
+    writeFileSync(join(out,file), Buffer.from(shot.data,'base64'))
+    cases.push({theme,width,screenshot:file,...audit})
+  }
+  await resize(1440)
+  await navigate('light')
+  const liveResize = []
+  for (const width of [...widths,1440]) {
+    await resize(width)
+    const audit = await readAudit(true)
+    assert.equal(audit.viewport,width)
+    aligned(audit,'live/' + width)
+    liveResize.push({width,rows:audit.rows.map(({scenario,bar,card,delta}) => ({scenario,bar,card,delta}))})
+  }
+  await resize(1024)
+  const sidebars = []
+  for (const open of [false,true,false]) {
+    await cdp('Runtime.evaluate',{expression:`document.querySelector('main').toggleAttribute('data-sidebar', ${open})`})
+    const audit = await readAudit(true)
+    aligned(audit,'sidebar/' + open)
+    sidebars.push({open, rows:audit.rows.map(({scenario,bar,card,delta}) => ({scenario,bar,card,delta}))})
+  }
+  assert.ok(sidebars[1].rows[0].card.width < sidebars[0].rows[0].card.width)
+  assert.equal(sidebars[2].rows[0].card.width,sidebars[0].rows[0].card.width)
+  // Exercise a late marker plus a card replacement in a live seat (other seats are untouched).
+  await cdp('Runtime.evaluate',{expression:`window.fixtureCard = document.querySelector('[data-composer-card]');
+    window.fixtureCard.removeAttribute('data-bt-composer')`})
+  const missing = await readAudit(true)
+  assert.ok(missing.rows[0].delta.width > 2)
+  assert.ok(missing.rows.slice(1).every(row => row.delta.width <= 2))
+  await cdp('Runtime.evaluate',{expression:`(() => {
+    const next = window.fixtureCard.cloneNode(true);
+    next.setAttribute('data-bt-composer','');
+    next.style.width = '73%';
+    window.fixtureCard.replaceWith(next)
+  })()`})
+  const replacement = await readAudit(true)
+  aligned(replacement,'replacement card')
+  assert.ok(replacement.rows[0].bar.width < replacement.rows[1].bar.width)
+  const fallback = await cdp('Runtime.evaluate',{returnByValue:true,expression:`(() => {
+    const el = document.querySelector('[data-dsbs-metrics]')
+    el.style.setProperty('--dsw-alias-label-tertiary','initial')
+    return getComputedStyle(el).color === getComputedStyle(el.parentElement).color
+  })()`})
+  assert.equal(fallback.result.value,true)
+  const unload = await cdp('Runtime.evaluate',{returnByValue:true,expression:'window.fixtureUnload()'})
+  assert.equal(unload.result.value,'--dsw-alias-label-tertiary: initial;')
+  const restored = await readAudit(true)
+  assert.deepEqual(restored.rows[0],{scenario:'plain',lowerDock:'none',native:false,other:false})
+  assert.ok(restored.rows.slice(1).every(row => row.lowerDock === 'block' && !row.native && !row.other))
+
+  let interactionAssertions = 0
+  const verify = (actual, message) => { assert.ok(actual,message); interactionAssertions++ }
+  const panels = [], icons = []
+  const kinds = ['activity','usage','context']
+  const select = key => '[data-fixture="plain"] button[data-dsbs-reading="' + key + '"]'
+  async function evaluate(expression) {
+    const result = await cdp('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true})
+    assert.ok(!result.exceptionDetails, JSON.stringify(result.exceptionDetails))
+    return result.result.value
+  }
+  async function move(selector, click = false) {
+    const pos = await evaluate('(() => { const r=document.querySelector('+JSON.stringify(selector)+').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2} })()')
+    await cdp('Input.dispatchMouseEvent',{type:'mouseMoved',...pos})
+    if (click) for (const type of ['mousePressed','mouseReleased'])
+      await cdp('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,...pos})
+  }
+  async function key(key, keyCode, code = key) {
+    for (const type of ['keyDown','keyUp']) await cdp('Input.dispatchKeyEvent',{
+      type,key,code,windowsVirtualKeyCode:keyCode,nativeVirtualKeyCode:keyCode,
+      ...((key === ' ' || key === 'Enter') && type === 'keyDown' ? {text:key === 'Enter' ? '\r' : ' '} : {})
+    })
+  }
+  async function picture(file) {
+    const shot = await cdp('Page.captureScreenshot',{format:'png',captureBeyondViewport:false})
+    writeFileSync(join(out,file),Buffer.from(shot.data,'base64'))
+  }
+  async function panelAudit() {
+    return evaluate(String.raw`(() => {
+      const stack = document.querySelector('[data-fixture="plain"]')
+      const panel = stack.querySelector('.dsbs-panel')
+      if (!panel) return null
+      const trigger = stack.querySelector('[aria-expanded="true"]')
+      const box = el => el.getBoundingClientRect().toJSON()
+      return {
+        id:trigger.dataset.dsbsReading, label:panel.getAttribute('aria-label'),
+        text:panel.innerText, side:panel.dataset.side, layer:panel.matches(':popover-open'),
+        panel:box(panel), rail:box(stack.querySelector('.rail')), card:box(stack.querySelector('[data-composer-card]')),
+        color:getComputedStyle(panel).backgroundColor, segmentColors:[...panel.querySelectorAll('.dsbs-segment')].map(el=>getComputedStyle(el).backgroundColor),
+        control:trigger.getAttribute('aria-controls')===panel.id,
+        segments:panel.querySelectorAll('.dsbs-segment').length, client:panel.clientHeight, scroll:panel.scrollHeight,
+      }
+    })()`)
+  }
+  const titles = ['会话统计','Token 用量','上下文已用']
+  for (const theme of ['light','dark']) for (const [w,h] of [...widths.map(w=>[w,height]),[820,720],[1024,720]]) {
+    await resize(w,h)
+    await navigate(theme,false,true)
+    const railBefore = await evaluate("document.querySelector('.rail').getBoundingClientRect().toJSON()")
+    for (const [i,kind] of kinds.entries()) {
+      await move(select(kind),true)
+      const a = await panelAudit()
+      const msg = theme+'/'+w+'x'+h+'/'+kind+' '+JSON.stringify(a)
+      verify(a?.id === kind && a.label === titles[i] && a.layer && a.control,msg)
+      verify(a.side === 'top' && a.panel.bottom <= a.card.top-7.9,msg)
+      verify(a.panel.x >= 11.9 && a.panel.right <= w-11.9 && a.panel.y >= 11.9 && a.panel.bottom <= h-11.9,msg)
+      verify(a.rail.x===railBefore.x && a.rail.width===railBefore.width && a.rail.y===railBefore.y,msg)
+      verify(a.scroll === a.client && a.color === (theme==='light'?'rgb(252, 252, 252)':'rgb(38, 38, 38)'),msg)
+      verify(kind==='activity' ? ['12 轮 36 步','45.2 秒','2 分 4 秒','0.8 秒','48 tok/s'].every(x=>a.text.includes(x)) :
+        kind==='usage' ? ['1,007,166 tok','85%','10,000 tok','85,000 tok','5,000 tok','907,166 tok'].every(x=>a.text.includes(x)) :
+        ['42%','~84 / 200','系统提示词','工具定义','对话消息'].every(x=>a.text.includes(x)) && a.segments===3 && new Set(a.segmentColors).size===3,msg)
+      if ([320,1440].includes(w) || h===720) {
+        a.screenshot = 'popover-' + theme + '-' + w+'x'+h+'-'+kind+'.png'
+        await picture(a.screenshot)
+      }
+      panels.push({theme,w,h,...a})
+    }
+  }
+  await resize(820,720)
+  await navigate('light',false,true)
+  const act = select('activity'), use = select('usage'), ctx = select('context')
+  await move(act,true)
+  await move(act,true)
+  verify(!await panelAudit(),'same trigger toggles closed')
+  await move(act,true)
+  await move(use,true)
+  verify((await panelAudit())?.id==='usage' && await evaluate("document.querySelectorAll('.dsbs-panel').length")===1,'only one when switching')
+  await move('.fixture-toolbar',true)
+  verify(!await panelAudit(),'outside click closes')
+  await evaluate("document.querySelector('#sidebar').focus()")
+  await key('Tab',9)
+  verify(await evaluate("document.activeElement.dataset.dsbsReading === 'activity' && document.activeElement.matches(':focus-visible')"),'Tab and focus-visible')
+  await picture('keyboard-focus.png')
+  await key('Enter',13)
+  verify((await panelAudit())?.id==='activity','Enter opens')
+  await key('Escape',27)
+  verify(!await panelAudit() && await evaluate("document.activeElement.dataset.dsbsReading === 'activity'"),'Escape restores focus')
+  await key('Tab',9)
+  verify(await evaluate("document.activeElement.dataset.dsbsReading === 'usage'"),'Tab reaches sibling')
+  await key(' ',32,'Space')
+  verify((await panelAudit())?.id==='usage','Space opens')
+  await key(' ',32,'Space')
+  verify(!await panelAudit(),'Space also closes')
+  await move(act)
+  verify(await evaluate("!document.querySelector('.dsbs-tooltip')"),'unclipped activity has no tooltip')
+  await evaluate("document.querySelector("+JSON.stringify(act)+").style.maxWidth='54px'")
+  await move('.fixture-title')
+  await move(act)
+  await new Promise(r=>setTimeout(r,260))
+  verify(await evaluate("document.querySelector('.dsbs-tooltip')?.textContent.includes('48 tok/s')"),'clipped activity tooltip')
+  await picture('hover-clipped-activity.png')
+  await evaluate("document.querySelector("+JSON.stringify(act)+").style.maxWidth=''")
+  await move(ctx)
+  await new Promise(r=>setTimeout(r,260))
+  verify(await evaluate("document.querySelector('.dsbs-tooltip')?.textContent.includes('42%') && getComputedStyle(document.querySelector('.dsbs-tooltip')).opacity==='1'"),'context hover tooltip')
+  await picture('hover-context.png')
+  await move(ctx,true)
+  verify(!await evaluate("document.querySelector('.dsbs-tooltip') !== null"),'open panel suppresses tooltip')
+  await evaluate("window.fixtureInvalidate()")
+  verify(!await panelAudit(),'projection invalidation closes active detail')
+  await move(ctx,true)
+  await evaluate("window.fixtureSwitch('replacement',{contextPressure:{projectedTokens:3,contextWindow:10}})")
+  verify(!await panelAudit(),'session change closes, no stale details')
+  await move(ctx,true)
+  let contextResult = await panelAudit()
+  verify(contextResult?.segments===1 && contextResult.text.includes('30%') && !contextResult.text.includes('工具定义'),'new session missing fourth projection uses one segment')
+  await evaluate("window.fixtureUpdate({...window.fixtureSample,contextBreakdown:{systemTokens:0,toolsTokens:0,messageTokens:0}})")
+  await move(ctx,true)
+  contextResult = await panelAudit()
+  verify(contextResult?.segments===1 && (contextResult.text.match(/~0/g)||[]).length===3,'real zero breakdown is displayed')
+  await evaluate("window.fixtureUnload()")
+  verify(!await panelAudit(),'unload clears the open surface')
+  await navigate('dark',false,true)
+  await move(ctx,true)
+  verify((await panelAudit())?.text.includes('42%'),'reopen uses only the current sample')
+  await key('Escape',27)
+  // Scrollability in constrained space; browser fixtures above use the requested window sizes.
+  await resize(400,225)
+  await navigate('light',false,true)
+  await move(use,true)
+  const constrained = await panelAudit()
+  verify(constrained?.scroll > constrained?.client && constrained.panel.bottom<=constrained.card.top-7.9,'severely constrained surface scrolls above card')
+  await resize(1024,720)
+  await navigate('light',false,true)
+  // Reproduce the exact alpha.2 icon function from the pinned branch base.
+  const base = spawnSync('git',['show','bfa441c08d955b88569854740219d634e140cf3d:src/view.js'],{timeout:5000,encoding:'utf8',windowsHide:true})
+  assert.equal(base.status,0, base.stderr)
+  const legacy = base.stdout.match(/function icon[\s\S]*?(?=export function renderBar)/)?.[0]
+  assert.ok(legacy)
+  icons.push(...await evaluate('(() => {' + legacy + String.raw`
+    const track = document.querySelector('[data-fixture="plain"] .rail')
+    const comparison = document.createElement('article')
+    comparison.setAttribute('data-dsbs-metrics','')
+    comparison.style.cssText = 'position:absolute;inset:70px 32px auto;padding:16px;font:14px system-ui;border:1px solid #aaa;border-radius:12px'
+    const title = document.createElement('h2'); title.textContent = '三图标放大对照：alpha.2 → alpha.3（DSH 原生规格）'; comparison.append(title)
+    document.body.append(comparison)
+    const measure = (svg, node) => {
+      const r=svg.getBoundingClientRect(), text=document.createRange()
+      text.selectNodeContents(node)
+      const t=text.getBoundingClientRect(), b=svg.getBBox()
+      const stroke=[...svg.children].map(el=>parseFloat(getComputedStyle(el).strokeWidth))
+      return {viewBox:svg.getAttribute('viewBox'),width:r.width,height:r.height,stroke:stroke[0],
+        vector:svg.firstElementChild.getAttribute('vector-effect'),bbox:[b.width,b.height].map(x=>+x.toFixed(3)),
+        renderedPath:[b.width*r.width/svg.viewBox.baseVal.width,b.height*r.height/svg.viewBox.baseVal.height].map(x=>+x.toFixed(3)),
+        textSize:getComputedStyle(node).fontSize,delta:+((r.top+r.bottom-t.top-t.bottom)/2).toFixed(3)}
+    }
+    return ['activity','usage','context'].map((kind,i) => {
+      const btn=track.querySelector('.'+kind), svg=btn.querySelector('svg'), read=btn.querySelector('.dsbs-reading')
+      const row=document.createElement('div')
+      row.style.cssText='display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:12px 0'
+      comparison.append(row)
+      const beforeIcon=icon(h,kind,42)
+      const label=['仪表盘','数据库','上下文圆环'][i]
+      const attach=(shape, version, live) => {
+        const sample=document.createElement('div')
+        sample.style.cssText='display:flex;align-items:center;font:12px/20px system-ui;gap:6px;height:20px;width:max-content'
+        const text=document.createElement('span');text.textContent=label
+        sample.append(shape,text)
+        const box=document.createElement('div')
+        box.style.cssText='padding:8px;background:#8881;min-height:73px'
+        box.append(sample)
+        row.append(box)
+        const data=live ?? measure(shape,text)
+        const annot=document.createElement('div')
+        annot.style.cssText='margin-top:34px;font:12px system-ui'
+        annot.textContent=version+' | '+data.viewBox+' | '+data.width+'×'+data.height+' px | stroke '+data.stroke+' | ΔY '+data.delta+' px | 路径 '+data.renderedPath.join('×')
+        sample.style.transform='scale(2.5)'
+        sample.style.transformOrigin='top left'
+        box.append(annot)
+        return data
+      }
+      const oldTrack=beforeIcon.querySelector('.dsbs-track')
+      if (oldTrack) { oldTrack.style.stroke='currentColor'; oldTrack.style.opacity='.26' }
+      const before=attach(beforeIcon,'alpha.2')
+      const current=measure(svg,read)
+      attach(svg.cloneNode(true),'alpha.3',current)
+      return {kind,before,current}
+    })
+  })()`))
+  for (const {kind,before,current} of icons) {
+    verify(current.width===14 && current.height===14 && current.textSize==='12px' && Math.abs(current.delta)<=1,'icon aligned: '+JSON.stringify(current))
+    verify(current.viewBox===(kind==='context'?'0 0 14 14':'0 0 16 16') &&
+      current.stroke===(kind==='context'?2:1) &&
+      (kind==='context'||current.vector==='non-scaling-stroke'),'native icon geometry '+kind)
+    if (kind==='activity') verify(current.renderedPath[1]>before.renderedPath[1],'native gauge is taller')
+    if (kind==='usage') verify(Math.abs(current.renderedPath[1]-icons[0].current.renderedPath[1])<2.5,'native glyph path heights closer')
+  }
+  await picture('icons-magnified-before-after.png')
+
+  const remote = events.filter(e => e.method === 'Network.requestWillBeSent' && !/^file:/.test(e.params.request.url))
+  const problems = events.filter(e => e.method === 'Runtime.exceptionThrown' ||
+    e.method === 'Runtime.consoleAPICalled' && ['error','warning'].includes(e.params.type) ||
+    e.method === 'Log.entryAdded' && ['error','warning'].includes(e.params.entry.level))
+  assert.deepEqual(remote, [])
+  assert.deepEqual(problems, [])
+  writeFileSync(join(out,'chrome-layout-audit.json'), JSON.stringify({
+    browser:browser.product, page:'dist/preview.html', before, cases, liveResize, sidebars,
+    replacement:replacement.rows[0], fallback:fallback.result.value, restored:restored.rows[0],
+    remoteRequests:remote.length, consoleProblems:problems.length, panels, interactionAssertions, icons,
+  },null,2) + '\n')
+  console.log('PASS ' + browser.product + ': ' + cases.length + ' rail screenshots, ' + panels.length + ' panel layouts, ' + interactionAssertions + ' interaction assertions, ' + cases.reduce((n,x) => n+x.rows.length,0) + ' layouts, 36 live resize + 18 sidebar layouts, card replacement, theme fallback, 0 remote page requests, 0 console problems')
+} finally {
+  clearTimeout(cutoff)
+  if (child.pid && child.exitCode === null) {
+    let shutdown
+    await Promise.race([call('Browser.close').catch(() => {}), new Promise(r => { shutdown = setTimeout(r,3000) })])
+    clearTimeout(shutdown)
+    await Promise.race([closed, new Promise(r => { shutdown = setTimeout(r,3000) })])
+    clearTimeout(shutdown)
+    if (child.exitCode === null && child.signalCode === null) {
+      if (process.platform === 'win32') spawnSync('taskkill.exe',['/PID',String(child.pid),'/T','/F'],{timeout:5000,windowsHide:true})
+      else child.kill('SIGKILL')
+    }
+  }
+  try { rmSync(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200}) }
+  catch (err) { console.error(errorLog); throw err }
+}
