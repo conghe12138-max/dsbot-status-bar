@@ -1,6 +1,6 @@
 {
   "name": "dsbot-status-bar",
-  "version": "0.1.0-alpha.3",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "main": "./lib/index.js",
@@ -12,7 +12,8 @@
   "files": [
     "lib",
     "cordis.patch.yml",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "dsh": {
     "bundle": {
@@ -27,6 +28,7 @@
   },
   "scripts": {
     "build": "node build.mjs",
-    "test": "node build.mjs && node tests/check.mjs"
+    "test": "node build.mjs && node tests/check.mjs",
+    "build:check": "node scripts/build-check.mjs"
   }
 }

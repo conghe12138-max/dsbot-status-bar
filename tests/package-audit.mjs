@@ -4,14 +4,14 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
 
-const [, , npmCli, evidence = 'evidence/stage5-clickable-details'] = process.argv
+const [, , npmCli, evidence = 'evidence/package-audit'] = process.argv
 assert.ok(npmCli, 'Usage: node tests/package-audit.mjs <npm-cli.js> [evidence directory]')
 const dist = resolve('dist')
 const staging = join(dist,'dsbot-status-bar')
 const out = resolve(evidence)
 mkdirSync(out,{recursive:true})
 mkdirSync('.tmp',{recursive:true})
-const tmp = mkdtempSync(resolve('.tmp/stage2-package-'))
+const tmp = mkdtempSync(resolve('.tmp/package-audit-'))
 const mock = join(tmp,'isolated-fixture')
 const archiveRoot = join(tmp,'unpacked')
 const installed = join(mock,'node_modules','dsbot-status-bar')
@@ -70,7 +70,7 @@ try {
   assert.equal(npm[0].filename,'dsbot-status-bar-' + manifest.version + '.tgz')
   const candidate = join(tmp,npm[0].filename)
   const tar = process.platform === 'win32' ? 'tar.exe' : 'tar'
-  const files = ['README.md','cordis.patch.yml','lib/client.js','lib/index.js','package.json']
+  const files = ['LICENSE','README.md','cordis.patch.yml','lib/client.js','lib/index.js','package.json']
   const members = run('tar list',tar,['-tzf',candidate]).trim().split(/\r?\n/).sort()
   assert.deepEqual(members, files.map(f => 'package/' + f))
   run('tar extract',tar,['-xzf',candidate,'-C',archiveRoot])
@@ -79,11 +79,18 @@ try {
   const installedHashes = snapshot(installed)
   assert.deepEqual(Object.keys(stagedHashes),files)
   assert.deepEqual(installedHashes,stagedHashes)
+  const checkoutLib = snapshot(resolve('lib'))
+  assert.deepEqual(checkoutLib, {'client.js':installedHashes['lib/client.js'],'index.js':installedHashes['lib/index.js']})
+  assert.equal(readFileSync(join(installed,'LICENSE'),'utf8'),readFileSync('LICENSE','utf8').replace(/\r\n/g,'\n'))
+
   const pkg = JSON.parse(readFileSync(join(installed,'package.json'),'utf8'))
   assert.equal(pkg.name,'dsbot-status-bar')
-  assert.equal(pkg.version,'0.1.0-alpha.3')
+  assert.equal(pkg.version,'0.1.0')
   assert.equal(pkg.dependencies,undefined)
   assert.equal(pkg.private,true)
+  assert.equal(pkg.scripts?.prepare,undefined)
+  assert.equal(pkg.main,'./lib/index.js')
+  assert.equal(pkg.exports['.'],'./lib/index.js')
   assert.equal(pkg.exports['./client'],'./lib/client.js')
   assert.equal(pkg.dsh.bundle.patch,'./cordis.patch.yml')
   assert.equal(pkg.dsh.client.platform,'web')
@@ -110,10 +117,10 @@ try {
   const sha256 = hash(file)
   writeFileSync(join(out,'package-audit.json'),JSON.stringify({
     mode:'isolated simulated install and lifecycle; no real DSH manager or host',
-    file,bytes:npm[0].size,sha256,entries:members,stagedHashes,installedHashes,baseline,restored,exits,
+    file,bytes:npm[0].size,sha256,entries:members,stagedHashes,installedHashes,checkoutLib,baseline,restored,exits,
   },null,2)+'\n')
   process.stdout.write(mounted)
-  console.log('PASS package: 5 byte-identical entries, isolated install/lifecycle/uninstall, 2/2 baseline file hashes restored')
+  console.log('PASS package: 6 byte-identical entries (including LICENSE and root lib match), isolated install/lifecycle/uninstall, 2/2 baseline file hashes restored')
   console.log(file + ' SHA-256 ' + sha256)
 } finally {
   rmSync(tmp,{recursive:true,force:true,maxRetries:4,retryDelay:200})
