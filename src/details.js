@@ -45,10 +45,6 @@ export function mountDetails(root, readQuota) {
   const selector = '[data-dsbs-reading]'
   let values, panel, trigger, hint, hintAnchor, observer
   const id = 'dsbs-details-' + ++dsbsPanelId
-  const card = () => {
-    const prev = root.closest('[data-composer-dock]')?.previousElementSibling
-    return prev?.matches('[data-composer-card][data-bt-composer]') ? prev : undefined
-  }
   const node = (tag, cls, text) => {
     const el = doc.createElement(tag)
     if (cls) el.className = cls
@@ -65,20 +61,18 @@ export function mountDetails(root, readQuota) {
     quotaTrigger.setAttribute('aria-controls',quotaPanel.id)
   }
   function paintSurface(el, anchor) {
-    const r = anchor.getBoundingClientRect(), composer = card()?.getBoundingClientRect()
+    const r = anchor.getBoundingClientRect()
     const inset = 12, gap = 8, width = doc.documentElement.clientWidth, height = doc.documentElement.clientHeight
     const topInset = Math.max(inset, Number.parseFloat(win.getComputedStyle(el).getPropertyValue('--dsh-frame-overlay-top')) || 0)
-    const upperEdge = Math.min(r.top, composer?.top ?? r.top, height - inset)
-    const lowerEdge = Math.max(r.bottom, composer?.bottom ?? r.bottom)
-    const above = Math.max(0, upperEdge - topInset - gap)
-    const below = Math.max(0, height - inset - gap - lowerEdge)
+    const above = Math.max(0, r.top - topInset - gap)
+    const below = Math.max(0, height - inset - gap - r.bottom)
     const preferAbove = above >= 92 || above >= below
     const room = preferAbove ? above : below
     const max = Math.max(1, room)
     el.style.maxHeight = max + 'px'
     const w = el.offsetWidth, h = el.offsetHeight
     el.style.left = Math.max(inset, Math.min(r.left, width - inset - w)) + 'px'
-    el.style.top = (preferAbove ? Math.max(topInset,upperEdge - gap - h) : lowerEdge + gap) + 'px'
+    el.style.top = (preferAbove ? Math.max(topInset,r.top - gap - h) : r.bottom + gap) + 'px'
     el.dataset.side = preferAbove ? 'top' : 'bottom'
   }
   function place() {
@@ -110,8 +104,8 @@ export function mountDetails(root, readQuota) {
     if (typeof win.ResizeObserver === 'function') {
       observer = new win.ResizeObserver(place)
       observer.observe(root)
-      const anchorCard = card()
-      if (anchorCard) observer.observe(anchorCard)
+      const seat = root.closest('[data-composer-seat]')
+      if (seat) observer.observe(seat)
       if (panel) observer.observe(panel)
     }
   }
@@ -181,14 +175,15 @@ export function mountDetails(root, readQuota) {
       {hour:'2-digit',minute:'2-digit',hour12:false})))
     const content = node('div','dsbs-quota-content')
     if (data.stale) content.append(node('p','dsbs-quota-note','数据较旧'))
-    if (!data.services.length) content.append(node('p',null,'暂时没有可读的额度缓存'))
+    if (!data.count) content.append(node('p',null,'暂时没有可读的额度缓存'))
     for (const service of data.services) {
       const section = node('section','dsbs-quota-section')
       const title = node('div','dsbs-detail-row')
       title.append(node('strong',null,service.name))
       if (service.planType) title.append(node('span',null,service.planType))
       section.append(title)
-      for (const w of service.windows) {
+      if (service.percent === undefined) section.append(node('div','dsbs-quota-note','暂无可读缓存 · —'))
+      for (const w of service.windows ?? []) {
         const row = node('div','dsbs-detail-row')
         row.append(node('span',null,w.label),node('span',null,quotaPercent(w.percent)))
         section.append(row)
@@ -204,6 +199,9 @@ export function mountDetails(root, readQuota) {
           {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})))
       }
       content.append(section)
+    }
+    if (data.services.length > data.count) {
+      content.append(node('p','dsbs-quota-note','到 DS Bot 设置页刷新宿主缓存后再点读缓存'))
     }
     const previous = quotaPanel.querySelector('.dsbs-quota-content')
     if (previous) {

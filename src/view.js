@@ -1,5 +1,5 @@
 import { contracts, display, detailAvailable } from './metrics.js'
-import { quotaPercent } from './quota.js'
+import { quotaLogos, quotaPercent } from './quota.js'
 
 export const grouped = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 21 })
 export const compact = x => {
@@ -66,18 +66,26 @@ function icon(h, kind, value) {
       : {key,d,fill:'currentColor'})))
 }
 
-function quotaButton(h, {services,stale}) {
-  const label = services.map(x => x.name + ' 剩余 ' + quotaPercent(x.percent)).join('，')
+function quotaMark(h,name) {
+  const mark = quotaLogos[name]
+  if (mark?.kind === 'image') return h('img',{className:'dsbs-quota-mark',src:mark.src,alt:'',width:12,height:12})
+  if (mark?.kind === 'path') return h('svg',{className:'dsbs-quota-mark',viewBox:'0 0 64 64',focusable:'false'},
+    h('rect',{width:64,height:64,rx:16,fill:'#fff'}),
+    h('path',{d:mark.d,fill:'#'+mark.hex,transform:'translate(14 14) scale(1.5)'}))
+  return h('span',{className:'dsbs-quota-mark dsbs-quota-initial'},'GX')
+}
+
+function quotaButton(h, {services,count,stale}) {
+  const label = services.map(x => x.name + (x.percent === undefined ? ' 暂无缓存' : ' 剩余 ' + quotaPercent(x.percent))).join('，')
   return h('button', {type:'button',className:'dsbs-pill dsbs-quota',
     'data-dsbs-reading':'quota','aria-haspopup':'dialog','aria-expanded':'false',
     'aria-label':label ? '本机订阅额度：' + label + (stale ? '，数据较旧' : '') : '本机订阅额度：暂无数据'},
   h('span',{className:'dsbs-quota-wide','aria-hidden':'true'}, ...(services.length
     ? services.map(({name,percent}) => h('span',{key:name,className:'dsbs-quota-service'},
-      h('svg',{width:12,height:12,viewBox:'0 0 12 12',fill:'none',focusable:'false'},
-        h('path',{d:'M2 3.5h8v5H2zM4 6h4',stroke:'currentColor',strokeLinecap:'round'})),
+      quotaMark(h,name),
       name + ' ' + quotaPercent(percent)))
     : ['额度 —'])),
-  h('span',{className:'dsbs-quota-narrow','aria-hidden':'true'},services.length ? '额度 · ' + services.length + ' ▾' : '额度 —'))
+  h('span',{className:'dsbs-quota-narrow','aria-hidden':'true'},count ? '额度 · ' + count + ' ▾' : '额度 —'))
 }
 
 export function renderBar(h, model, ref = null) {

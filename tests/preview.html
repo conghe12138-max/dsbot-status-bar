@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <title>DS Bot 0.4.13 · 离线布局样本</title>
 <style>
 /* DS Bot 0.4.13 client.js:43382,43386 — glass token fixture */
@@ -61,7 +61,7 @@ body:not([data-ds-dark-theme]) { --dsw-specific-menu:#fcfcfc; --dsw-alias-label-
 <script>
 /* SHARED */
 const h = (tag, attrs, ...children) => {
-  const svg = ['svg','path','circle'].includes(tag)
+  const svg = ['svg','path','circle','rect'].includes(tag)
   const el = svg ? document.createElementNS('http://www.w3.org/2000/svg',tag) : document.createElement(tag)
   for (const [k,v] of Object.entries(attrs)) {
     const svgAttrs = {vectorEffect:'vector-effect',strokeWidth:'stroke-width',strokeDasharray:'stroke-dasharray',strokeLinecap:'stroke-linecap',strokeLinejoin:'stroke-linejoin'}
@@ -84,16 +84,18 @@ const quotaFixture = {ok:true,value:{quotas:{
     {window:'每月',remainingFraction:.1,disabled:true},
   ]}]},
   'local-codex-cli@extra':{status:'ok',groups:[{windows:[{window:'5 小时',remainingFraction:.90}]}]},
-  'local-claude-code':{status:'ok',planType:'Pro',fetchedAt:'2026-12-22T00:00:00Z',
+  'local-claude-code':quotaMode === 'partial' ? null : {status:'ok',planType:'Pro',fetchedAt:'2026-12-22T00:00:00Z',
     stale:quotaMode === 'stale',groups:[{windows:[{window:'每周',remainingFraction:.85}]}]},
-  'local-antigravity':{status:'ok',groups:[{windows:[{window:'每月',remainingFraction:.42}]}]},
+  'local-antigravity':quotaMode === 'partial' ? {status:'error'} : {status:'ok',groups:[{windows:[{window:'每月',remainingFraction:.42}]}]},
   ...(quotaMode === 'grok' ? {'local-grok-cli':{status:'ok',groups:[{windows:[{window:'每周',remainingFraction:.68}]}]}} : {}),
 }}}
 let quotaCalls = 0, quotaClock = 100
 const quotaCacheFixture = createQuotaCache(async () => {
   quotaCalls++
   if (quotaMode === 'failure') throw new Error('synthetic offline fixture')
-  return {ok:true,json:async () => quotaMode === 'empty' ? {ok:true,value:{quotas:{}}} : quotaFixture}
+  return {ok:true,json:async () => quotaMode === 'empty' ? {ok:true,value:{quotas:{}}}
+    : quotaMode === 'unavailable' ? {ok:true,value:{quotas:{'local-codex-cli':null,'local-claude-code':{status:'unsupported'}}}}
+    : quotaFixture}
 }, () => quotaClock)
 window.fixtureQuotaCalls = () => quotaCalls
 window.fixtureQuotaAdvance = ms => { quotaClock += ms }
@@ -159,6 +161,14 @@ for (const [id, title] of [
     const unmount = () => { controller.destroy(); stop() }
     mount(id, projections)
     if (id === 'plain') {
+      window.fixtureGrowComposer = () => {
+        const card = stack.querySelector('[data-composer-card]')
+        card.setAttribute('data-multiline','')
+        const input = card.querySelector('[data-input-scroll]')
+        input.style.maxHeight = '140px'
+        input.style.overflowY = 'auto'
+        input.textContent = Array.from({length:12},(_,i) => '第 ' + (i+1) + ' 行测试草稿').join('\n')
+      }
       window.fixtureUnload = () => { unmount(); row.remove(); return row.style.cssText }
       window.fixtureUpdate = data => {
         const old = row

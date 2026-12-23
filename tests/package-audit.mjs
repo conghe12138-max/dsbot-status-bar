@@ -85,7 +85,7 @@ try {
 
   const pkg = JSON.parse(readFileSync(join(installed,'package.json'),'utf8'))
   assert.equal(pkg.name,'dsbot-status-bar')
-  assert.equal(pkg.version,'0.2.0')
+  assert.equal(pkg.version,'0.2.0-rc.2')
   assert.equal(pkg.dependencies,undefined)
   assert.equal(pkg.private,true)
   assert.equal(pkg.scripts?.prepare,undefined)
@@ -111,7 +111,7 @@ try {
   const restored = snapshot(mock)
   assert.deepEqual(restored,baseline)
 
-  const file = join(dist,npm[0].filename.replace(/\.tgz$/,'-rc.1.tgz'))
+  const file = join(dist,npm[0].filename)
   if (existsSync(file)) assert.equal(hash(file),hash(candidate),'Existing candidate differs; no overwrite')
   else renameSync(candidate,file)
   const sha256 = hash(file)

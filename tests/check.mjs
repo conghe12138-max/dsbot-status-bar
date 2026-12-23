@@ -191,17 +191,28 @@ const quotaEnvelope = {ok:true,value:{quotas:{
   'local-claude-code':quotaView([quotaWindow('每周',1.2)],{fetchedAt:1797984000000}),
   'local-antigravity':quotaView([quotaWindow('每周',-.1)]),
   'local-grok-cli':quotaView([quotaWindow('每周',.1)],{status:'error'}),
+  'local-grok-cli@null':null,
   'opencode-go':quotaView([quotaWindow('每周',.1)]),
 }}}
 const quotaData = normalizeQuota(quotaEnvelope)
-assert.deepEqual(quotaData.services.map(x => [x.name,x.percent]), [['Codex',62],['Claude',100],['Antigravity',0]])
+assert.deepEqual(quotaData.services.map(x => [x.name,x.percent]), [['Codex',62],['Claude',100],['Antigravity',0],['Grok',undefined]])
 assert.deepEqual(quotaData.services[0].windows.map(x => x.percent), [62,90,undefined,undefined])
 assert.equal(quotaData.services[0].windows[2].resetAt, Date.parse('2026-12-23T00:00:00Z'))
 assert.equal(quotaData.services[0].windows[3].label,'未识别窗口')
 assert.equal(quotaData.services[0].planType,'Plus')
 assert.equal(quotaData.fetchedAt,1797984000000)
 assert.equal(quotaData.stale,true)
-assert.deepEqual(normalizeQuota({ok:true,value:{quotas:{'local-codex-cli':null}}}).services, [])
+const placeholders = normalizeQuota({ok:true,value:{quotas:{
+  'local-codex-cli':null,
+  'local-claude-code':quotaView([quotaWindow('每月',0,{disabled:true})]),
+  'local-antigravity@fixture':{status:'unsupported'},
+  'local-grok-cli-fake':null,
+  'local-opencode-go':null,
+  'local-opencode-zen':null,
+}}})
+assert.deepEqual(placeholders.services.map(x=>[x.name,x.percent]),[['Codex',undefined],['Claude',undefined],['Antigravity',undefined]])
+assert.equal(placeholders.count,0)
+assert.equal(quotaData.count,3)
 assert.deepEqual(normalizeQuota({ok:false,value:quotaEnvelope.value}).services, [])
 let quotaNow = 5, calls = 0, resolveQuota
 let reply = () => new Promise(resolve => { resolveQuota = resolve })

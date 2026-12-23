@@ -1,6 +1,6 @@
 {
   "name": "dsbot-status-bar",
-  "version": "0.2.0",
+  "version": "0.2.0-rc.2",
   "private": true,
   "type": "module",
   "main": "./lib/index.js",
