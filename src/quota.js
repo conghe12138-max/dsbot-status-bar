@@ -32,6 +32,28 @@ const quotaTime = value => {
 }
 export const quotaPercent = value => value === undefined ? '—' : value + '%'
 
+const validQuotaHidden = list => Array.isArray(list) && list.every(name => quotaNames.some(([,known]) => name === known))
+
+export function readQuotaHidden() {
+  try {
+    const list = JSON.parse(localStorage.getItem('dsbot-status-bar.quota.hidden.v1'))
+    if (validQuotaHidden(list)) return [...new Set(list)]
+  } catch {}
+  return []
+}
+
+export function saveQuotaHidden(list) {
+  if (!validQuotaHidden(list)) return
+  try {
+    localStorage.setItem('dsbot-status-bar.quota.hidden.v1',JSON.stringify([...new Set(list)]))
+  } catch {}
+}
+
+export function setQuotaVisibility(list,name,visible) {
+  if (!validQuotaHidden([name])) return list
+  return visible ? list.filter(item => item !== name) : [...new Set([...list,name])]
+}
+
 export function normalizeQuota(response) {
   const quotas = response?.ok === true ? response.value?.quotas : null
   if (!quotas || typeof quotas !== 'object' || Array.isArray(quotas)) return emptyQuota
@@ -41,16 +63,19 @@ export function normalizeQuota(response) {
       if (route !== base && !route.startsWith(base + '@')) continue
       present = true
       if (view?.status !== 'ok') continue
-      const windows = quotaList(view.groups).flatMap(group => quotaList(group?.windows).flatMap(w => {
-        if (!w || typeof w !== 'object') return []
-        const percent = !w.disabled && Number.isFinite(w.remainingFraction)
-          ? Math.round(Math.max(0,Math.min(1,w.remainingFraction)) * 100) : undefined
-        return [{label:quotaText(w.label) || quotaText(w.window) || '—', percent, resetAt:quotaTime(w.resetAt)}]
+      const groups = quotaList(view.groups).map(group => ({
+        label:quotaText(group?.label), description:quotaText(group?.description),
+        windows:quotaList(group?.windows).flatMap(w => {
+          if (!w || typeof w !== 'object') return []
+          const percent = !w.disabled && Number.isFinite(w.remainingFraction)
+            ? Math.round(Math.max(0,Math.min(1,w.remainingFraction)) * 100) : undefined
+          return [{label:quotaText(w.label) || quotaText(w.window) || '—', percent, resetAt:quotaTime(w.resetAt)}]
+        }),
       }))
-      const percent = windows.reduce((min,w) => Math.min(min,w.percent ?? Infinity),Infinity)
+      const percent = groups.reduce((min,g) => g.windows.reduce((low,w) => Math.min(low,w.percent ?? Infinity),min),Infinity)
       if (!Number.isFinite(percent)) continue
       if (!chosen || percent < chosen.percent || (percent === chosen.percent && view.stale === true && !chosen.stale)) {
-        chosen = {name, percent, windows, planType:quotaText(view.planType),
+        chosen = {name, percent, groups, planType:quotaText(view.planType),
           fetchedAt:quotaTime(view.fetchedAt), stale:view.stale === true}
       }
     }

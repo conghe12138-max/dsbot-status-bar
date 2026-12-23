@@ -86,7 +86,10 @@ const quotaFixture = {ok:true,value:{quotas:{
   'local-codex-cli@extra':{status:'ok',groups:[{windows:[{window:'5 小时',remainingFraction:.90}]}]},
   'local-claude-code':quotaMode === 'partial' ? null : {status:'ok',planType:'Pro',fetchedAt:'2026-12-22T00:00:00Z',
     stale:quotaMode === 'stale',groups:[{windows:[{window:'每周',remainingFraction:.85}]}]},
-  'local-antigravity':quotaMode === 'partial' ? {status:'error'} : {status:'ok',groups:[{windows:[{window:'每月',remainingFraction:.42}]}]},
+  'local-antigravity':quotaMode === 'partial' ? {status:'error'} : {status:'ok',groups:quotaMode === 'grouped' || quotaMode === 'blocked' ? [
+    {label:'Gemini Models',description:'Pool A fixture',windows:[{window:'weekly',remainingFraction:.8},{window:'5h',remainingFraction:.72}]},
+    {label:'Claude and GPT models',description:'Pool B fixture',windows:[{window:'weekly',remainingFraction:.9},{window:'5h',remainingFraction:.42}]},
+  ] : [{windows:[{window:'每月',remainingFraction:.42}]}]},
   ...(quotaMode === 'grok' ? {'local-grok-cli':{status:'ok',groups:[{windows:[{window:'每周',remainingFraction:.68}]}]}} : {}),
 }}}
 let quotaCalls = 0, quotaClock = 100
@@ -97,6 +100,8 @@ const quotaCacheFixture = createQuotaCache(async () => {
     : quotaMode === 'unavailable' ? {ok:true,value:{quotas:{'local-codex-cli':null,'local-claude-code':{status:'unsupported'}}}}
     : quotaFixture}
 }, () => quotaClock)
+if (quotaMode === 'blocked') Object.defineProperty(window,'localStorage',{get(){throw new Error('storage unavailable fixture')}})
+let hiddenQuota = quotaMode ? readQuotaHidden() : []
 window.fixtureQuotaCalls = () => quotaCalls
 window.fixtureQuotaAdvance = ms => { quotaClock += ms }
 main.toggleAttribute('data-fixture-before', before)
@@ -117,7 +122,7 @@ for (const [id, title] of [
   const approval = id === 'approval' || id === 'combined'
   const model = data => {
     const summary = summarize(data)
-    return {...summary,...detailInputs(data,summary),...(quotaMode ? {quota:quotaCacheFixture.data} : {})}
+    return {...summary,...detailInputs(data,summary),...(quotaMode ? {quota:quotaCacheFixture.data,hiddenQuota} : {})}
   }
   let row = renderBar(h, model(projections))
   const stack = h('section', { 'data-fixture':id, 'data-conversation-content':'', 'data-conversation-session':id },
@@ -142,8 +147,7 @@ for (const [id, title] of [
     const mount = (session, data) => {
       stop = alignBar(row, session)
       const activeRow = row
-      async function readQuotaFixture() {
-        const {status} = await quotaCacheFixture.read()
+      function updateQuotaFixture() {
         if (activeRow.isConnected) {
           const next = model(data)
           const source = renderBar(h,next).querySelector('.dsbs-quota')
@@ -152,9 +156,17 @@ for (const [id, title] of [
           button.setAttribute('aria-label',source.getAttribute('aria-label'))
           controller.update(next)
         }
+      }
+      async function readQuotaFixture() {
+        const {status} = await quotaCacheFixture.read()
+        updateQuotaFixture()
         return status
       }
-      controller = mountDetails(row,quotaMode ? readQuotaFixture : undefined)
+      controller = mountDetails(row,quotaMode ? readQuotaFixture : undefined,(name,visible) => {
+        hiddenQuota = setQuotaVisibility(hiddenQuota,name,visible)
+        saveQuotaHidden(hiddenQuota)
+        updateQuotaFixture()
+      })
       controller.update(model(data))
       if (quotaMode) readQuotaFixture()
     }

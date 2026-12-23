@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm'
 import { pathToFileURL } from 'node:url'
 import { display, contracts, summarize, detailInputs, detailHit, duration } from '../src/metrics.js'
 import { renderBar, visibleSpeed } from '../src/view.js'
-import { createQuotaCache, normalizeQuota } from '../src/quota.js'
+import { createQuotaCache, normalizeQuota, readQuotaHidden, saveQuotaHidden, setQuotaVisibility } from '../src/quota.js'
 import { getDetails } from '../src/details.js'
 import { alignBar } from '../src/align.js'
 const bundle = pathToFileURL(resolve(process.argv[2] || 'dist/dsbot-status-bar') + '/')
@@ -189,16 +189,24 @@ const quotaEnvelope = {ok:true,value:{quotas:{
     quotaWindow('每月',.03,{disabled:true,resetAt:'2026-12-23T00:00:00Z'}),quotaWindow('未识别窗口',null)],
   {planType:'Plus',fetchedAt:'2026-12-22T00:00:00Z',stale:true}),
   'local-claude-code':quotaView([quotaWindow('每周',1.2)],{fetchedAt:1797984000000}),
-  'local-antigravity':quotaView([quotaWindow('每周',-.1)]),
+  'local-antigravity':{status:'ok',groups:[
+    {label:'Gemini Models',description:'Models in pool A',windows:[quotaWindow('weekly',.8),quotaWindow('5h',.72)]},
+    {label:'Claude and GPT models',description:'Models in pool B',windows:[quotaWindow('weekly',.97),quotaWindow('5h',-.1)]},
+  ]},
   'local-grok-cli':quotaView([quotaWindow('每周',.1)],{status:'error'}),
   'local-grok-cli@null':null,
   'opencode-go':quotaView([quotaWindow('每周',.1)]),
 }}}
 const quotaData = normalizeQuota(quotaEnvelope)
 assert.deepEqual(quotaData.services.map(x => [x.name,x.percent]), [['Codex',62],['Claude',100],['Antigravity',0],['Grok',undefined]])
-assert.deepEqual(quotaData.services[0].windows.map(x => x.percent), [62,90,undefined,undefined])
-assert.equal(quotaData.services[0].windows[2].resetAt, Date.parse('2026-12-23T00:00:00Z'))
-assert.equal(quotaData.services[0].windows[3].label,'未识别窗口')
+assert.deepEqual(quotaData.services[0].groups[0].windows.map(x => x.percent), [62,90,undefined,undefined])
+assert.equal(quotaData.services[0].groups[0].windows[2].resetAt, Date.parse('2026-12-23T00:00:00Z'))
+assert.equal(quotaData.services[0].groups[0].windows[3].label,'未识别窗口')
+assert.equal(quotaData.services[0].groups[0].label,'')
+assert.deepEqual(quotaData.services[2].groups.map(g=>[g.label,g.description,g.windows.map(w=>[w.label,w.percent])]),[
+  ['Gemini Models','Models in pool A',[['weekly',80],['5h',72]]],
+  ['Claude and GPT models','Models in pool B',[['weekly',97],['5h',0]]],
+])
 assert.equal(quotaData.services[0].planType,'Plus')
 assert.equal(quotaData.fetchedAt,1797984000000)
 assert.equal(quotaData.stale,true)
@@ -241,6 +249,35 @@ for (const fail of [
 assert.equal(calls,5)
 console.log('PASS quota normalization, lowest route, disabled and missing values, clocks, 60s dedupe and silent failures')
 
+const preferenceKey = 'dsbot-status-bar.quota.hidden.v1'
+const storageState = Object.getOwnPropertyDescriptor(globalThis,'localStorage')
+let rawPreference, storageWrites = 0
+try {
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
+    getItem(key) { assert.equal(key,preferenceKey); return rawPreference },
+    setItem(key,value) { assert.equal(key,preferenceKey); storageWrites++; rawPreference = value },
+  }})
+  for (const invalid of [null,'bad JSON','{}','"Codex"','["Claude",null]','["Grok","Unknown"]']) {
+    rawPreference = invalid
+    assert.deepEqual(readQuotaHidden(),[])
+  }
+  saveQuotaHidden(['Codex','other'])
+  saveQuotaHidden({key:'arbitrary'})
+  assert.equal(storageWrites,0)
+  saveQuotaHidden(['Claude','Claude','Codex'])
+  assert.equal(rawPreference,'["Claude","Codex"]')
+  assert.deepEqual(readQuotaHidden(),['Claude','Codex'])
+  assert.deepEqual(setQuotaVisibility(readQuotaHidden(),'Claude',true),['Codex'])
+  assert.deepEqual(setQuotaVisibility(readQuotaHidden(),'Other',false),['Claude','Codex'])
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,get(){ throw new Error('blocked storage') }})
+  assert.deepEqual(readQuotaHidden(),[])
+  assert.doesNotThrow(()=>saveQuotaHidden(['Claude']))
+} finally {
+  if (storageState) Object.defineProperty(globalThis,'localStorage',storageState)
+  else delete globalThis.localStorage
+}
+console.log('PASS quota preference: one exact key, schema validation, round trip and unavailable storage')
+
 const body = readFileSync(new URL('lib/client.js', bundle), 'utf8')
 const allowedQuotaRequest = [
   "  return fetch('api/bot', {",
@@ -252,8 +289,25 @@ const allowedQuotaRequest = [
   "      ? {signal:AbortSignal.timeout(8000)} : {}),",
   '  })',
 ].join('\n')
-assert.equal(body.split(allowedQuotaRequest).length,2,'exactly one allowlisted cache request')
-assert.doesNotMatch(body.replace(allowedQuotaRequest,''), /\b(?:fetch|XMLHttpRequest|WebSocket|localStorage|sessionStorage|indexedDB|useChat|sessionEvents|live-chunk|setTimeout|setInterval|requestAnimationFrame)\b|\.retain\s*\(/)
+const allowedStorage = [
+  "localStorage.getItem('dsbot-status-bar.quota.hidden.v1')",
+  "localStorage.setItem('dsbot-status-bar.quota.hidden.v1',JSON.stringify([...new Set(list)]))",
+]
+function checkBoundaries(code) {
+  assert.equal(code.split(allowedQuotaRequest).length,2,'exactly one allowlisted cache request')
+  code = code.replace(allowedQuotaRequest,'')
+  for (const allowed of allowedStorage) {
+    assert.equal(code.split(allowed).length,2,'exactly one allowlisted preference operation')
+    code = code.replace(allowed,'')
+  }
+  assert.doesNotMatch(code, /\b(?:fetch|XMLHttpRequest|WebSocket|localStorage|sessionStorage|indexedDB|getItem|setItem|removeItem|useChat|sessionEvents|live-chunk|setTimeout|setInterval|requestAnimationFrame)\b|\.retain\s*\(/)
+}
+checkBoundaries(body)
+for (const allowed of allowedStorage) {
+  assert.throws(()=>checkBoundaries(body.replace(allowed,allowed.replace(preferenceKey,'unapproved'))))
+}
+assert.throws(()=>checkBoundaries(body + "\nlocalStorage.setItem('unapproved','[]')"))
+assert.throws(()=>checkBoundaries(body + "\nwindow.localStorage.clear()"))
 let moduleDef
 const forbidden = name => () => { throw new Error('Unexpected access: ' + name) }
 const sandbox = { window:{__ModuleLoader__:{load(def){ moduleDef = def }}}, queueMicrotask }

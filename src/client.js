@@ -9,6 +9,7 @@ export function createPlugin({ createElement: h, memo, useRef, useState, useLayo
     const ref = useRef(null)
     const detail = useRef(null)
     const [quota, setQuota] = useState(() => quotaCache.data)
+    const [hiddenQuota, setHiddenQuota] = useState(readQuotaHidden)
     useLayoutEffect(() => {
       if (!ref.current) return undefined
       const unalign = alignBar(ref.current, sessionId)
@@ -18,7 +19,12 @@ export function createPlugin({ createElement: h, memo, useRef, useState, useLayo
         if (live) setQuota(result.data)
         return result.status
       }
-      const controller = mountDetails(ref.current, readQuota)
+      let hidden = hiddenQuota
+      const controller = mountDetails(ref.current, readQuota, (name,visible) => {
+        hidden = setQuotaVisibility(hidden,name,visible)
+        saveQuotaHidden(hidden)
+        setHiddenQuota(hidden)
+      })
       detail.current = controller
       readQuota()
       return () => {
@@ -28,7 +34,7 @@ export function createPlugin({ createElement: h, memo, useRef, useState, useLayo
         unalign()
       }
     }, [sessionId])
-    const model = {...values,quota}
+    const model = {...values,quota,hiddenQuota}
     useLayoutEffect(() => detail.current?.update(model))
     return renderBar(h, model, ref)
   })

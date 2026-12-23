@@ -495,6 +495,8 @@ try {
   await key('Tab',9)
   quotaVerify(await evaluate("document.activeElement.matches('.dsbs-panel-quota')"),'Tab into scrollable panel')
   await key('Tab',9)
+  quotaVerify(await evaluate("document.activeElement.matches('input[type=checkbox][data-quota-choice]')"),'Tab reaches first service checkbox')
+  for (let i=0;i<4;i++) await key('Tab',9)
   await key('Enter',13)
   quotaVerify(await evaluate("document.querySelector('.dsbs-panel-quota [role=status]').textContent==='60 秒内不重复读取' && fixtureQuotaCalls()===1"),'manual read deduped')
   await key('Escape',27)
@@ -567,6 +569,54 @@ try {
       tallComposer.push({w,h,theme,...a})
     }
   }
+  const filterEvidence = []
+  const filterState = () => evaluate(`(() => {
+    const button=document.querySelector('${quota}')
+    const panel=document.querySelector('.dsbs-panel-quota')
+    return {rail:button.innerText,choices:[...(panel?.querySelectorAll('[data-quota-choice]')??[])].map(x=>[x.dataset.quotaChoice,x.checked]),
+      groups:[...(panel?.querySelectorAll('.dsbs-quota-group-title')??[])].map(x=>[x.textContent,x.parentElement.innerText]),
+      stored:readQuotaHidden(),calls:fixtureQuotaCalls()}
+  })()`)
+  await resize(1024,720)
+  await navigate('light',false,true,'grouped')
+  await move(quota,true)
+  const groups = await filterState()
+  quotaVerify(groups.groups.length===2 && groups.groups[0][0]==='Gemini Models' && groups.groups[1][0]==='Claude and GPT models' &&
+    ['weekly','5h','Pool A fixture','72%'].every(x=>groups.groups[0][1].includes(x)) &&
+    ['weekly','5h','Pool B fixture','42%'].every(x=>groups.groups[1][1].includes(x)) && groups.rail.includes('Antigravity 42%'),'host group titles, descriptions and lowest percent')
+  await picture('quota-grouped-wide.png')
+  await evaluate("document.querySelector('[data-quota-choice=Codex]').focus()")
+  await key(' ',32,'Space')
+  const hidden = await filterState()
+  quotaVerify(!hidden.rail.includes('Codex') && hidden.choices.length===3 && hidden.choices[0][0]==='Codex' &&
+    hidden.choices[0][1]===false && hidden.stored.join(',')==='Codex' && hidden.calls===1,'keyboard hides only the rail and writes preference without reloading quota')
+  quotaVerify(await evaluate("document.activeElement.dataset.quotaChoice==='Codex'"),'checkbox keeps keyboard focus when the rail updates')
+  await evaluate("for (const el of document.querySelectorAll('[data-quota-choice]:checked')) el.click()")
+  const allHidden = await filterState()
+  quotaVerify(allHidden.rail==='额度 · 0 ▾' && allHidden.choices.length===3 && allHidden.choices.every(x=>!x[1]),'all hidden retains entry and every checkbox')
+  filterEvidence.push({state:'all-hidden-wide',...allHidden})
+  await key('Escape',27)
+  await resize(320,320)
+  await Promise.all([once('Page.loadEventFired',sessionId),cdp('Page.reload')])
+  quotaVerify((await filterState()).rail==='额度 · 0 ▾','all hidden persists after reload on narrow viewport')
+  await move(quota,true)
+  await picture('quota-filter-all-hidden-320.png')
+  await evaluate("document.querySelector('[data-quota-choice=Antigravity]').click()")
+  const restoredFilter = await filterState()
+  quotaVerify(restoredFilter.rail==='额度 · 1 ▾' && restoredFilter.choices.length===3 && restoredFilter.choices[2][1] &&
+    restoredFilter.stored.join(',')==='Codex,Claude','restore one service directly from narrow empty selection')
+  filterEvidence.push({state:'restored-one-narrow',...restoredFilter})
+  await navigate('dark',false,true,'unavailable')
+  quotaVerify((await filterState()).rail==='额度 · 0 ▾','stored filter also applies to placeholders')
+  await move(quota,true)
+  await evaluate("document.querySelector('[data-quota-choice=Codex]').click()")
+  quotaVerify((await filterState()).rail==='额度 —','selected placeholder shows no-value entry, not zero selected')
+  await navigate('dark',false,true,'blocked')
+  const blocked = await filterState()
+  quotaVerify(blocked.rail==='额度 · 3 ▾' && !blocked.stored.length,'blocked storage defaults to all visible')
+  await move(quota,true)
+  await evaluate("document.querySelector('[data-quota-choice=Claude]').click()")
+  quotaVerify((await filterState()).rail==='额度 · 2 ▾' && !(await filterState()).stored.length,'blocked write keeps current view responsive without persistence')
   console.log('PASS quota: ' + quotaLayouts.length + ' layouts, ' + quotaAssertions + ' assertions')
 
   const inlineMarks = new Set(Object.values(quotaLogos).filter(mark=>mark.kind==='image').map(mark=>mark.src))
@@ -581,7 +631,7 @@ try {
     browser:browser.product, page:'dist/preview.html', before, cases, liveResize, sidebars,
     replacement:replacement.rows[0], fallback:fallback.result.value, restored:restored.rows[0],
     remoteRequests:remote.length, consoleProblems:problems.length, panels, interactionAssertions, icons, historicalComparison,
-    quotaLayouts, quotaAssertions, tallComposer,
+    quotaLayouts, quotaAssertions, tallComposer, filterEvidence,
   },null,2) + '\n')
   console.log('PASS ' + browser.product + ': ' + cases.length + ' rail screenshots, ' + panels.length + ' panel layouts, ' + interactionAssertions + ' interaction assertions, ' + cases.reduce((n,x) => n+x.rows.length,0) + ' layouts, 36 live resize + 18 sidebar layouts, card replacement, theme fallback, 0 remote page requests, 0 console problems')
 } finally {

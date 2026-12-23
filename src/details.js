@@ -40,7 +40,7 @@ let dsbsPanelId = 0
 
 // All DOM reads and writes are scoped to this plugin and its composer anchor.
 // Shared by the host component and the offline visual fixture.
-export function mountDetails(root, readQuota) {
+export function mountDetails(root, readQuota, changeQuotaVisibility) {
   const doc = root.ownerDocument, win = doc.defaultView
   const selector = '[data-dsbs-reading]'
   let values, panel, trigger, hint, hintAnchor, observer
@@ -176,27 +176,41 @@ export function mountDetails(root, readQuota) {
     const content = node('div','dsbs-quota-content')
     if (data.stale) content.append(node('p','dsbs-quota-note','数据较旧'))
     if (!data.count) content.append(node('p',null,'暂时没有可读的额度缓存'))
+    if (data.services.length) content.append(node('p','dsbs-quota-note','勾选要在底部状态栏显示的服务（这里只影响底栏）'))
     for (const service of data.services) {
       const section = node('section','dsbs-quota-section')
       const title = node('div','dsbs-detail-row')
-      title.append(node('strong',null,service.name))
+      const label = node('label','dsbs-quota-choice')
+      const checkbox = node('input')
+      checkbox.type = 'checkbox'
+      checkbox.dataset.quotaChoice = service.name
+      checkbox.checked = !values.hiddenQuota?.includes(service.name)
+      checkbox.addEventListener('change',() => changeQuotaVisibility?.(service.name,checkbox.checked))
+      label.append(checkbox,node('strong',null,service.name))
+      title.append(label)
       if (service.planType) title.append(node('span',null,service.planType))
       section.append(title)
       if (service.percent === undefined) section.append(node('div','dsbs-quota-note','暂无可读缓存 · —'))
-      for (const w of service.windows ?? []) {
-        const row = node('div','dsbs-detail-row')
-        row.append(node('span',null,w.label),node('span',null,quotaPercent(w.percent)))
-        section.append(row)
-        if (w.percent !== undefined) {
-          const progress = node('div','dsbs-progress')
-          progress.setAttribute('aria-hidden','true')
-          const segment = node('div','dsbs-segment')
-          segment.style.width = w.percent + '%'
-          progress.append(segment)
-          section.append(progress)
+      for (const group of service.groups ?? []) {
+        const pool = node('div','dsbs-quota-group')
+        if (group.label) pool.append(node('h4','dsbs-quota-group-title',group.label))
+        if (group.description) pool.append(node('p','dsbs-quota-note dsbs-quota-group-description',group.description))
+        for (const w of group.windows) {
+          const row = node('div','dsbs-detail-row')
+          row.append(node('span',null,w.label),node('span',null,quotaPercent(w.percent)))
+          pool.append(row)
+          if (w.percent !== undefined) {
+            const progress = node('div','dsbs-progress')
+            progress.setAttribute('aria-hidden','true')
+            const segment = node('div','dsbs-segment')
+            segment.style.width = w.percent + '%'
+            progress.append(segment)
+            pool.append(progress)
+          }
+          pool.append(node('div','dsbs-quota-note','重置：' + timeLabel(w.resetAt,
+            {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})))
         }
-        section.append(node('div','dsbs-quota-note','重置：' + timeLabel(w.resetAt,
-          {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})))
+        section.append(pool)
       }
       content.append(section)
     }
@@ -205,8 +219,13 @@ export function mountDetails(root, readQuota) {
     }
     const previous = quotaPanel.querySelector('.dsbs-quota-content')
     if (previous) {
+      const focused = previous.contains(doc.activeElement) ? doc.activeElement.dataset.quotaChoice : undefined
       quotaPanel.querySelector('.dsbs-heading').replaceWith(heading)
       previous.replaceWith(content)
+      if (focused) {
+        const choice = [...content.querySelectorAll('[data-quota-choice]')].find(input => input.dataset.quotaChoice === focused)
+        ;(choice ?? quotaPanel).focus({preventScroll:true})
+      }
       return
     }
     const footer = node('div','dsbs-quota-footer')
@@ -293,6 +312,7 @@ export function mountDetails(root, readQuota) {
           panel.tabIndex = panel.scrollHeight > panel.clientHeight ? 0 : -1
           panel.scrollTop = scroll
         }
+        if (previous.hiddenQuota !== next.hiddenQuota) place()
         return
       }
       const kind = trigger.dataset.dsbsReading, detail = getDetails(kind,values)

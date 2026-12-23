@@ -85,7 +85,7 @@ try {
 
   const pkg = JSON.parse(readFileSync(join(installed,'package.json'),'utf8'))
   assert.equal(pkg.name,'dsbot-status-bar')
-  assert.equal(pkg.version,'0.2.0-rc.2')
+  assert.equal(pkg.version,'0.2.0-rc.3')
   assert.equal(pkg.dependencies,undefined)
   assert.equal(pkg.private,true)
   assert.equal(pkg.scripts?.prepare,undefined)

@@ -75,17 +75,23 @@ function quotaMark(h,name) {
   return h('span',{className:'dsbs-quota-mark dsbs-quota-initial'},'GX')
 }
 
-function quotaButton(h, {services,count,stale}) {
+function quotaButton(h, data, hidden = []) {
+  const services = data.services.filter(({name}) => !hidden.includes(name))
+  const count = services.filter(({percent}) => percent !== undefined).length
+  const allHidden = data.services.length > 0 && services.length === 0
+  const blank = allHidden ? '额度 · 0 ▾' : '额度 —'
+  const stale = services.some(service => service.stale)
   const label = services.map(x => x.name + (x.percent === undefined ? ' 暂无缓存' : ' 剩余 ' + quotaPercent(x.percent))).join('，')
   return h('button', {type:'button',className:'dsbs-pill dsbs-quota',
     'data-dsbs-reading':'quota','aria-haspopup':'dialog','aria-expanded':'false',
-    'aria-label':label ? '本机订阅额度：' + label + (stale ? '，数据较旧' : '') : '本机订阅额度：暂无数据'},
+    'aria-label':label ? '本机订阅额度：' + label + (stale ? '，数据较旧' : '') :
+      allHidden ? '本机订阅额度：状态栏已隐藏全部服务，可打开重新勾选' : '本机订阅额度：暂无数据'},
   h('span',{className:'dsbs-quota-wide','aria-hidden':'true'}, ...(services.length
     ? services.map(({name,percent}) => h('span',{key:name,className:'dsbs-quota-service'},
       quotaMark(h,name),
       name + ' ' + quotaPercent(percent)))
-    : ['额度 —'])),
-  h('span',{className:'dsbs-quota-narrow','aria-hidden':'true'},count ? '额度 · ' + count + ' ▾' : '额度 —'))
+    : [blank])),
+  h('span',{className:'dsbs-quota-narrow','aria-hidden':'true'},count ? '额度 · ' + count + ' ▾' : blank))
 }
 
 export function renderBar(h, model, ref = null) {
@@ -113,5 +119,5 @@ export function renderBar(h, model, ref = null) {
         pill('activity', counts + ' · ' + rate, counts, addon('speed', rate)),
         pill('usage', full[2] + ' tok · ' + cache, compact(tokens) + ' tok', addon('hit', cache)),
         pill('context', '上下文已用 ' + percent(context), percent(context)),
-        model.quota ? quotaButton(h,model.quota) : null)))
+        model.quota ? quotaButton(h,model.quota,model.hiddenQuota) : null)))
 }
