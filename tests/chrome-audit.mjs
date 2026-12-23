@@ -133,11 +133,12 @@ try {
   await cdp('Network.setBlockedURLs', {urls:['http://*','https://*','ws://*','wss://*']})
   const height = 1280, widths = [1440,1024,780,400,320]
   const resize = (width, h = height) => cdp('Emulation.setDeviceMetricsOverride', {width,height:h,deviceScaleFactor:1,mobile:false})
-  async function navigate(theme, before = false, interaction = false) {
+  async function navigate(theme, before = false, interaction = false, quota = '') {
     const url = pathToFileURL(resolve('dist/preview.html'))
     url.searchParams.set('theme',theme)
     if (before) url.searchParams.set('layout','before')
     if (interaction) url.searchParams.set('layout','interaction')
+    if (quota) url.searchParams.set('quota',quota)
     const loaded = once('Page.loadEventFired',sessionId)
     await Promise.all([loaded, cdp('Page.navigate',{url:url.href})])
   }
@@ -444,6 +445,87 @@ try {
   }
   if (history.legacy) await picture('icons-magnified-before-after.png')
 
+  let quotaAssertions = 0
+  const quotaVerify = (actual,message) => { assert.ok(actual,message); quotaAssertions++ }
+  const quotaLayouts = []
+  const quota = select('quota')
+  for (const theme of ['light','dark']) for (const w of [1440,1024,820,400,320]) {
+    await resize(w,720)
+    await navigate(theme,false,true,'stale')
+    await readAudit(true)
+    const layout = await evaluate(`(() => {
+      const button=document.querySelector('${quota}'), rail=button.parentElement, r=rail.getBoundingClientRect()
+      const core=[...rail.querySelectorAll('[data-dsbs-reading]:not(.dsbs-quota)')]
+      return {text:button.innerText, label:button.getAttribute('aria-label'), expanded:button.getAttribute('aria-expanded'),
+        controls:!!document.getElementById(button.getAttribute('aria-controls')),
+        core:core.map(x=>x.innerText.replace(/\\s+/g,' ')),
+        visible:core.every(x=>{const a=x.getBoundingClientRect(), t=x.querySelector('.dsbs-reading')
+          return a.left >= r.left-1 && a.right <= r.right+1 && t.scrollWidth <= t.clientWidth+1}),
+        calls:window.fixtureQuotaCalls(), overflow:document.documentElement.scrollWidth > innerWidth}
+    })()`)
+    const label = theme + '/' + w
+    quotaVerify(w <= 400 ? layout.text.includes('额度 · 3 ▾')
+      : ['Codex 62%','Claude 85%','Antigravity 42%'].every(x=>layout.text.includes(x)),label+' collapsed rail')
+    quotaVerify(layout.core.length===3 && layout.core[0].includes('48 tok/s') &&
+      layout.core[1].includes('缓存命中 85%') && layout.core[2].includes('42%') && layout.visible && !layout.overflow,label+' five metrics, no clipping')
+    quotaVerify(layout.label.includes('Codex 剩余 62%') && layout.controls && layout.expanded==='false',label+' accessible name/controls')
+    quotaVerify(layout.calls===1,label+' one initial cache read')
+    await picture('quota-'+theme+'-'+w+'-rail.png')
+    await move(quota,true)
+    const panel = await panelAudit()
+    quotaVerify(panel.id==='quota' && panel.layer && panel.control && panel.label==='本机订阅额度' &&
+      panel.side==='top' && Math.abs(panel.panel.bottom + 8 - panel.card.y)<=1 && panel.panel.left>=12 && panel.panel.right<=w-12,
+    label+' quota panel geometry/top layer')
+    quotaVerify(['更新于','数据较旧','Plus','Pro','5 小时','每周','每月','重置：','不额外发请求'].every(x=>panel.text.includes(x)) &&
+      !panel.text.includes('10%'),label+' detail fields and disabled window')
+    quotaVerify(await evaluate('fixtureQuotaCalls()===1'),label+' opening deduped')
+    if (w===320 || w===1440) await picture('quota-'+theme+'-'+w+'-panel.png')
+    quotaLayouts.push({theme,w,layout,panel})
+  }
+  await resize(320,320)
+  await navigate('light',false,true,'grok')
+  await evaluate(`document.querySelector('${select('context')}').focus()`)
+  await key('Tab',9)
+  quotaVerify(await evaluate("document.activeElement.dataset.dsbsReading==='quota' && document.activeElement.matches(':focus-visible')"),'Tab to visible quota focus')
+  await key('Enter',13)
+  const short = await panelAudit()
+  quotaVerify(short.scroll>short.client && short.panel.top>=12 && short.text.includes('Grok'),'short-window internal scroll/Grok')
+  await key('Tab',9)
+  quotaVerify(await evaluate("document.activeElement.matches('.dsbs-panel-quota')"),'Tab into scrollable panel')
+  await key('Tab',9)
+  await key('Enter',13)
+  quotaVerify(await evaluate("document.querySelector('.dsbs-panel-quota [role=status]').textContent==='60 秒内不重复读取' && fixtureQuotaCalls()===1"),'manual read deduped')
+  await key('Escape',27)
+  quotaVerify(!(await panelAudit()) && await evaluate("document.activeElement.dataset.dsbsReading==='quota'"),'Escape restores quota focus')
+  await key(' ',32,'Space')
+  quotaVerify((await panelAudit())?.id==='quota','Space opens quota')
+  await key(' ',32,'Space')
+  quotaVerify(!(await panelAudit()),'same trigger closes')
+  await move(quota,true)
+  await move(select('context'),true)
+  quotaVerify((await panelAudit())?.id==='context','quota→context mutually exclusive')
+  await move(quota,true)
+  quotaVerify((await panelAudit())?.id==='quota','context→quota mutually exclusive')
+  // Click in the viewport gutter: the title can sit beneath the top-layer panel.
+  for (const type of ['mousePressed','mouseReleased']) {
+    await cdp('Input.dispatchMouseEvent',{type,x:5,y:32,button:'left',clickCount:1})
+  }
+  quotaVerify(!(await panelAudit()) && await evaluate("document.activeElement.dataset.dsbsReading==='quota'"),'outside click restores quota focus')
+  await evaluate("fixtureQuotaAdvance(60000); new Promise(resolve=>setTimeout(resolve,150))")
+  quotaVerify(await evaluate('fixtureQuotaCalls()===1'),'idle after 60 seconds does not read')
+  await evaluate("fixtureSwitch('quota-replacement',fixtureSample)")
+  quotaVerify(await evaluate('fixtureQuotaCalls()===2'),'session switch may read after cooldown')
+  await evaluate('fixtureQuotaAdvance(60000)')
+  await move(quota,true)
+  quotaVerify(await evaluate('fixtureQuotaCalls()===3'),'opening may read after cooldown')
+  for (const mode of ['empty','failure']) {
+    await navigate('light',false,true,mode)
+    quotaVerify(await evaluate(`document.querySelector('${quota}').innerText==='额度 —' && fixtureQuotaCalls()===1`),mode+' quiet fallback')
+    await move(quota,true)
+    quotaVerify((await panelAudit())?.text.includes('暂时没有可读的额度缓存'),mode+' fallback detail')
+  }
+  console.log('PASS quota: ' + quotaLayouts.length + ' layouts, ' + quotaAssertions + ' assertions')
+
   const remote = events.filter(e => e.method === 'Network.requestWillBeSent' && !/^file:/.test(e.params.request.url))
   const problems = events.filter(e => e.method === 'Runtime.exceptionThrown' ||
     e.method === 'Runtime.consoleAPICalled' && ['error','warning'].includes(e.params.type) ||
@@ -454,6 +536,7 @@ try {
     browser:browser.product, page:'dist/preview.html', before, cases, liveResize, sidebars,
     replacement:replacement.rows[0], fallback:fallback.result.value, restored:restored.rows[0],
     remoteRequests:remote.length, consoleProblems:problems.length, panels, interactionAssertions, icons, historicalComparison,
+    quotaLayouts, quotaAssertions,
   },null,2) + '\n')
   console.log('PASS ' + browser.product + ': ' + cases.length + ' rail screenshots, ' + panels.length + ' panel layouts, ' + interactionAssertions + ' interaction assertions, ' + cases.reduce((n,x) => n+x.rows.length,0) + ' layouts, 36 live resize + 18 sidebar layouts, card replacement, theme fallback, 0 remote page requests, 0 console problems')
 } finally {

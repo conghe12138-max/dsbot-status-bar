@@ -1,5 +1,6 @@
 import { detailAvailable, detailHit, display, duration, validMetric } from './metrics.js'
 import { compact, grouped, visibleSpeed } from './view.js'
+import { quotaPercent } from './quota.js'
 
 const dsbsTitles = {activity:'会话统计', usage:'Token 用量', context:'上下文已用'}
 const detailNumber = value => value === undefined ? '—' : grouped.format(value) + ' tok'
@@ -39,7 +40,7 @@ let dsbsPanelId = 0
 
 // All DOM reads and writes are scoped to this plugin and its composer anchor.
 // Shared by the host component and the offline visual fixture.
-export function mountDetails(root) {
+export function mountDetails(root, readQuota) {
   const doc = root.ownerDocument, win = doc.defaultView
   const selector = '[data-dsbs-reading]'
   let values, panel, trigger, hint, hintAnchor, observer
@@ -53,6 +54,15 @@ export function mountDetails(root) {
     if (cls) el.className = cls
     if (text !== undefined) el.textContent = text
     return el
+  }
+  const quotaTrigger = root.querySelector('button[data-dsbs-reading="quota"]')
+  const quotaPanel = quotaTrigger && node('div')
+  const quotaTitle = '本机订阅额度'
+  if (quotaPanel) {
+    quotaPanel.id = id + '-quota'
+    quotaPanel.hidden = true
+    root.append(quotaPanel)
+    quotaTrigger.setAttribute('aria-controls',quotaPanel.id)
   }
   function paintSurface(el, anchor) {
     const r = anchor.getBoundingClientRect(), composer = card()?.getBoundingClientRect()
@@ -108,9 +118,17 @@ export function mountDetails(root) {
   function dismiss(focus = false) {
     if (!panel) return
     const last = trigger
-    panel.remove()
+    if (panel === quotaPanel) {
+      panel.hidePopover?.()
+      panel.hidden = true
+      panel.className = ''
+      panel.removeAttribute('popover')
+      panel.replaceChildren()
+    } else {
+      panel.remove()
+      last.removeAttribute('aria-controls')
+    }
     panel = trigger = undefined
-    last.removeAttribute('aria-controls')
     if (last.matches('button')) last.setAttribute('aria-expanded','false')
     doc.removeEventListener('pointerdown',outside,true)
     doc.removeEventListener('click',outside,true)
@@ -119,7 +137,8 @@ export function mountDetails(root) {
     if (focus && last.isConnected) last.focus({preventScroll:true})
   }
   function outside(e) {
-    if (!panel.contains(e.target) && !root.contains(e.target)) dismiss()
+    if (panel === quotaPanel && e.type === 'pointerdown') return
+    if (!panel.contains(e.target) && !root.contains(e.target)) dismiss(panel === quotaPanel)
   }
   function escape(e) {
     if (e.key !== 'Escape') return
@@ -154,25 +173,82 @@ export function mountDetails(root) {
       target.append(list)
     }
   }
+  const timeLabel = (value, options) => value ? new Date(value).toLocaleString(undefined,options) : '—'
+  function paintQuota(data) {
+    const heading = node('div','dsbs-heading')
+    heading.append(node('strong',null,quotaTitle))
+    if (data.fetchedAt) heading.append(node('span',null,'更新于 ' + timeLabel(data.fetchedAt,
+      {hour:'2-digit',minute:'2-digit',hour12:false})))
+    const content = node('div','dsbs-quota-content')
+    if (data.stale) content.append(node('p','dsbs-quota-note','数据较旧'))
+    if (!data.services.length) content.append(node('p',null,'暂时没有可读的额度缓存'))
+    for (const service of data.services) {
+      const section = node('section','dsbs-quota-section')
+      const title = node('div','dsbs-detail-row')
+      title.append(node('strong',null,service.name))
+      if (service.planType) title.append(node('span',null,service.planType))
+      section.append(title)
+      for (const w of service.windows) {
+        const row = node('div','dsbs-detail-row')
+        row.append(node('span',null,w.label),node('span',null,quotaPercent(w.percent)))
+        section.append(row)
+        if (w.percent !== undefined) {
+          const progress = node('div','dsbs-progress')
+          progress.setAttribute('aria-hidden','true')
+          const segment = node('div','dsbs-segment')
+          segment.style.width = w.percent + '%'
+          progress.append(segment)
+          section.append(progress)
+        }
+        section.append(node('div','dsbs-quota-note','重置：' + timeLabel(w.resetAt,
+          {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})))
+      }
+      content.append(section)
+    }
+    const previous = quotaPanel.querySelector('.dsbs-quota-content')
+    if (previous) {
+      quotaPanel.querySelector('.dsbs-heading').replaceWith(heading)
+      previous.replaceWith(content)
+      return
+    }
+    const footer = node('div','dsbs-quota-footer')
+    const refresh = node('button','dsbs-pill','↻ 读缓存')
+    refresh.type = 'button'
+    const feedback = node('div','dsbs-quota-note')
+    feedback.setAttribute('role','status')
+    refresh.addEventListener('click',async () => {
+      const status = await readQuota?.()
+      if (!feedback.isConnected) return
+      feedback.textContent = status === 'deduped' ? '60 秒内不重复读取'
+        : status === 'loaded' ? '已读取缓存' : '暂时没有可读的额度缓存'
+      place()
+    })
+    footer.append(node('div','dsbs-quota-note','同步自 DS Bot 缓存（不额外发请求）'),refresh,feedback)
+    quotaPanel.append(heading,content,footer)
+  }
   function activate(e) {
     const next = e.target.closest?.('button' + selector)
     if (!next || !root.contains(next)) return
     dropHint()
     if (next === trigger) return dismiss(true)
     dismiss()
-    const kind = next.dataset.dsbsReading, detail = getDetails(kind,values)
+    const kind = next.dataset.dsbsReading, quota = kind === 'quota'
+    const detail = quota ? values?.quota : getDetails(kind,values)
     if (!detail) return
     trigger = next
-    panel = node('div','dsbs-panel dsbs-panel-' + kind)
-    panel.id = id
+    panel = quota ? quotaPanel : node('div')
+    panel.className = 'dsbs-panel dsbs-panel-' + kind
+    if (quota) panel.hidden = false
+    else panel.id = id
     panel.tabIndex = -1
     panel.setAttribute('role','dialog')
-    panel.setAttribute('aria-label',detail.title)
+    panel.setAttribute('aria-label',quota ? quotaTitle : detail.title)
     panel.setAttribute('popover','manual')
-    paint(detail,kind,panel)
+    if (quota) paintQuota(detail)
+    else paint(detail,kind,panel)
     showSurface(panel)
     trigger.setAttribute('aria-expanded','true')
-    trigger.setAttribute('aria-controls',id)
+    trigger.setAttribute('aria-controls',panel.id)
     place()
     watchPosition()
     doc.addEventListener('pointerdown',outside,true)
@@ -181,6 +257,7 @@ export function mountDetails(root) {
     // Leave the trigger focused: Enter/Space can toggle it again, and Tab
     // reaches a scrollable panel in DOM order without trapping the user.
     if (panel.scrollHeight > panel.clientHeight) panel.tabIndex = 0
+    if (quota) readQuota?.()
   }
   function trackHover(e) {
     if (panel || (e.pointerType && e.pointerType !== 'mouse')) return
@@ -188,6 +265,7 @@ export function mountDetails(root) {
     if (!anchor || anchor === hintAnchor) return
     dropHint()
     const kind = anchor.dataset.dsbsReading, reading = anchor.querySelector('.dsbs-reading')
+    if (kind === 'quota') return
     if (kind === 'context' ? values.context === undefined : reading.scrollWidth <= reading.clientWidth + 1) return
     hintAnchor = anchor
     hint = node('div','dsbs-tooltip',anchor.getAttribute('aria-label'))
@@ -205,9 +283,20 @@ export function mountDetails(root) {
   root.addEventListener('pointerout',leave)
   return {
     update(next) {
+      const previous = values
       values = next
       if (hint) dropHint()
       if (!panel) return
+      if (panel === quotaPanel) {
+        if (previous.quota !== next.quota) {
+          const scroll = panel.scrollTop
+          paintQuota(next.quota)
+          place()
+          panel.tabIndex = panel.scrollHeight > panel.clientHeight ? 0 : -1
+          panel.scrollTop = scroll
+        }
+        return
+      }
       const kind = trigger.dataset.dsbsReading, detail = getDetails(kind,values)
       if (!detail || !trigger.isConnected || !trigger.matches('button')) return dismiss()
       const scroll = panel.scrollTop
@@ -219,6 +308,8 @@ export function mountDetails(root) {
     destroy() {
       dismiss()
       dropHint()
+      quotaPanel?.remove()
+      quotaTrigger?.removeAttribute('aria-controls')
       root.removeEventListener('click',activate)
       root.removeEventListener('pointerover',trackHover)
       root.removeEventListener('pointerout',leave)

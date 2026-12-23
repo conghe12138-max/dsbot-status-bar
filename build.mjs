@@ -12,9 +12,9 @@ const index = await read('src/index.js')
 
 // Only these local named exports are bundled; no dependency resolution or network.
 const source = async file => (await read('src/' + file + '.js'))
-  .replace(/^import \{ [\w, ]+ \} from '\.\/(?:metrics|view)\.js'$/gm, '')
+  .replace(/^import \{ [\w, ]+ \} from '\.\/(?:metrics|view|quota)\.js'$/gm, '')
   .replace(/^export (?=function |const )/gm, '')
-const shared = await source('metrics') + '\n' + await source('view') + '\n' + await source('align') + '\n' + await source('details')
+const shared = await source('metrics') + '\n' + await source('quota') + '\n' + await source('view') + '\n' + await source('align') + '\n' + await source('details')
 const css = await read('src/bar.css')
 const client = `window.__ModuleLoader__.load({
   id: 'dsbot-status-bar',

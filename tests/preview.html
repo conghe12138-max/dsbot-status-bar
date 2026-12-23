@@ -76,6 +76,27 @@ document.querySelector('#theme').onclick = () => document.body.toggleAttribute('
 const main = document.querySelector('main')
 document.querySelector('#sidebar').onclick = () => main.toggleAttribute('data-sidebar')
 const before = query.get('layout') === 'before'
+const quotaMode = query.get('quota')
+const quotaFixture = {ok:true,value:{quotas:{
+  'local-codex-cli':{status:'ok',planType:'Plus',fetchedAt:1797984000000,groups:[{windows:[
+    {window:'5 小时',remainingFraction:.62,resetAt:'2026-12-24T00:00:00Z'},
+    {window:'每周',remainingFraction:.78,resetAt:1798070400000},
+    {window:'每月',remainingFraction:.1,disabled:true},
+  ]}]},
+  'local-codex-cli@extra':{status:'ok',groups:[{windows:[{window:'5 小时',remainingFraction:.90}]}]},
+  'local-claude-code':{status:'ok',planType:'Pro',fetchedAt:'2026-12-22T00:00:00Z',
+    stale:quotaMode === 'stale',groups:[{windows:[{window:'每周',remainingFraction:.85}]}]},
+  'local-antigravity':{status:'ok',groups:[{windows:[{window:'每月',remainingFraction:.42}]}]},
+  ...(quotaMode === 'grok' ? {'local-grok-cli':{status:'ok',groups:[{windows:[{window:'每周',remainingFraction:.68}]}]}} : {}),
+}}}
+let quotaCalls = 0, quotaClock = 100
+const quotaCacheFixture = createQuotaCache(async () => {
+  quotaCalls++
+  if (quotaMode === 'failure') throw new Error('synthetic offline fixture')
+  return {ok:true,json:async () => quotaMode === 'empty' ? {ok:true,value:{quotas:{}}} : quotaFixture}
+}, () => quotaClock)
+window.fixtureQuotaCalls = () => quotaCalls
+window.fixtureQuotaAdvance = ms => { quotaClock += ms }
 main.toggleAttribute('data-fixture-before', before)
 main.toggleAttribute('data-fixture-interaction',query.get('layout') === 'interaction')
 const projections = {
@@ -94,7 +115,7 @@ for (const [id, title] of [
   const approval = id === 'approval' || id === 'combined'
   const model = data => {
     const summary = summarize(data)
-    return {...summary,...detailInputs(data,summary)}
+    return {...summary,...detailInputs(data,summary),...(quotaMode ? {quota:quotaCacheFixture.data} : {})}
   }
   let row = renderBar(h, model(projections))
   const stack = h('section', { 'data-fixture':id, 'data-conversation-content':'', 'data-conversation-session':id },
@@ -118,8 +139,22 @@ for (const [id, title] of [
     let stop, controller
     const mount = (session, data) => {
       stop = alignBar(row, session)
-      controller = mountDetails(row)
+      const activeRow = row
+      async function readQuotaFixture() {
+        const {status} = await quotaCacheFixture.read()
+        if (activeRow.isConnected) {
+          const next = model(data)
+          const source = renderBar(h,next).querySelector('.dsbs-quota')
+          const button = activeRow.querySelector('.dsbs-quota')
+          button.replaceChildren(...source.childNodes)
+          button.setAttribute('aria-label',source.getAttribute('aria-label'))
+          controller.update(next)
+        }
+        return status
+      }
+      controller = mountDetails(row,quotaMode ? readQuotaFixture : undefined)
       controller.update(model(data))
+      if (quotaMode) readQuotaFixture()
     }
     const unmount = () => { controller.destroy(); stop() }
     mount(id, projections)

@@ -1,4 +1,5 @@
 import { contracts, display, detailAvailable } from './metrics.js'
+import { quotaPercent } from './quota.js'
 
 export const grouped = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 21 })
 export const compact = x => {
@@ -65,6 +66,20 @@ function icon(h, kind, value) {
       : {key,d,fill:'currentColor'})))
 }
 
+function quotaButton(h, {services,stale}) {
+  const label = services.map(x => x.name + ' 剩余 ' + quotaPercent(x.percent)).join('，')
+  return h('button', {type:'button',className:'dsbs-pill dsbs-quota',
+    'data-dsbs-reading':'quota','aria-haspopup':'dialog','aria-expanded':'false',
+    'aria-label':label ? '本机订阅额度：' + label + (stale ? '，数据较旧' : '') : '本机订阅额度：暂无数据'},
+  h('span',{className:'dsbs-quota-wide','aria-hidden':'true'}, ...(services.length
+    ? services.map(({name,percent}) => h('span',{key:name,className:'dsbs-quota-service'},
+      h('svg',{width:12,height:12,viewBox:'0 0 12 12',fill:'none',focusable:'false'},
+        h('path',{d:'M2 3.5h8v5H2zM4 6h4',stroke:'currentColor',strokeLinecap:'round'})),
+      name + ' ' + quotaPercent(percent)))
+    : ['额度 —'])),
+  h('span',{className:'dsbs-quota-narrow','aria-hidden':'true'},services.length ? '额度 · ' + services.length + ' ▾' : '额度 —'))
+}
+
 export function renderBar(h, model, ref = null) {
   const { turns, steps, tokens, hit, context } = model
   const speed = visibleSpeed(model.speed)
@@ -84,10 +99,11 @@ export function renderBar(h, model, ref = null) {
       ...(clickable ? {type:'button','aria-haspopup':'dialog','aria-expanded':'false'} : {}),
     }, icon(h,kind,context), h('span', {className:'dsbs-reading','aria-hidden':'true'}, main, extra))
   }
-  return h('div', { ref, 'data-dsbs-metrics':'', role:'group', 'aria-label':label },
+  return h('div', { ref, 'data-dsbs-metrics':'', ...(model.quota ? {'data-dsbs-quota':''} : {}), role:'group', 'aria-label':label },
     h('div', { className:'dsbs-frame' },
       h('div', { className:'rail' },
         pill('activity', counts + ' · ' + rate, counts, addon('speed', rate)),
         pill('usage', full[2] + ' tok · ' + cache, compact(tokens) + ' tok', addon('hit', cache)),
-        pill('context', '上下文已用 ' + percent(context), percent(context)))))
+        pill('context', '上下文已用 ' + percent(context), percent(context)),
+        model.quota ? quotaButton(h,model.quota) : null)))
 }

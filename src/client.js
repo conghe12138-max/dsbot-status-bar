@@ -1,25 +1,36 @@
 // Factory receives host React, projection contract and scoped CSS at build time.
-export function createPlugin({ createElement: h, memo, useRef, useLayoutEffect }, summarize, renderBar, visibleSpeed, detailInputs, alignBar, mountDetails, css) {
+export function createPlugin({ createElement: h, memo, useRef, useState, useLayoutEffect }, summarize, renderBar, visibleSpeed, detailInputs, alignBar, mountDetails, css) {
   const dock = 'conversation.composer.dock'
   const inputDock = 'conversation.input.dock'
   const left = 'conversation.input.left'
+  const quotaCache = createQuotaCache()
 
   const DisplayBar = memo(function DisplayBar({ sessionId, ...values }) {
     const ref = useRef(null)
     const detail = useRef(null)
+    const [quota, setQuota] = useState(() => quotaCache.data)
     useLayoutEffect(() => {
       if (!ref.current) return undefined
       const unalign = alignBar(ref.current, sessionId)
-      const controller = mountDetails(ref.current)
+      let live = true
+      async function readQuota() {
+        const result = await quotaCache.read()
+        if (live) setQuota(result.data)
+        return result.status
+      }
+      const controller = mountDetails(ref.current, readQuota)
       detail.current = controller
+      readQuota()
       return () => {
+        live = false
         controller.destroy()
         detail.current = null
         unalign()
       }
     }, [sessionId])
-    useLayoutEffect(() => detail.current?.update(values))
-    return renderBar(h, values, ref)
+    const model = {...values,quota}
+    useLayoutEffect(() => detail.current?.update(model))
+    return renderBar(h, model, ref)
   })
 
   function SessionBar({ sessionId, useProjection }) {
