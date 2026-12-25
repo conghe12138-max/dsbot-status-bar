@@ -654,7 +654,8 @@ export function createQuotaCache(request = requestQuota, now = Date.now, listCon
               if (routes.length > 0) {
                 try {
                   const qr = await (force ? request(routes, { refresh: true }) : request(routes))
-                  if (qr?.ok) quotaPayload = await qr.json()
+                  const body = qr?.ok ? await qr.json() : null
+                  if (body?.ok === true) quotaPayload = body
                   else quotaFailed = true
                 } catch {
                   quotaFailed = true
@@ -691,13 +692,14 @@ export function createQuotaCache(request = requestQuota, now = Date.now, listCon
               Promise.resolve().then(() => (force && refreshBackend ? refreshBackend() : readBackend?.())).catch(() => null),
               Promise.resolve().then(() => readClaudeBilling?.()).catch(() => null),
             ])
+            const backendOk = !readBackend || Array.isArray(backendRows)
             const parsed = response?.ok ? await response.json() : null
             next = normalizeQuota(parsed, {
               backendRows,
               claudeViaOpenCode: claudeInfo?.claudeViaOpenCode === true,
               now,
             })
-            if (!response?.ok && !Array.isArray(backendRows)) failed = true
+            if (parsed?.ok !== true || !backendOk) failed = true
           }
         } catch {
           next = emptyQuota

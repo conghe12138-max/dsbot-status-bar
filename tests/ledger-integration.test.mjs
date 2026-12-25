@@ -1022,3 +1022,96 @@ test('v0.2.1 cold-start local-agents or local-agent-quotas failures reset lastRe
   assert.equal((await cache2.read()).status, 'deduped')
   assert.equal(quotaAttempts2, 2)
 })
+
+test('v0.2.1 HTTP 200 ok:false local-agent-quotas envelope resets throttle in discovery and fallback branches', async () => {
+  const configuredCloudBackend = [
+    { provider: 'go', status: 'ok', windows: [{ window: '5h', remainingPercent: 90, resetAt: '2026-12-25T13:00:00.000Z' }] },
+    { provider: 'deepseek', status: 'unknown', reason: 'reference-unconfigured' },
+    { provider: 'deepseek-account', status: 'unknown', reason: 'account-unsupported' },
+    { provider: 'zen', status: 'ok', amounts: { currency: 'USD', balance: '9.85', availableBalance: '9.85', creditLimit: null } },
+  ]
+
+  // Discovery branch: local-agent-quotas returns HTTP 200 with { ok: false, error: ... } while cloud rows exist.
+  let clock1 = 1000, quotaAttempts1 = 0, returnBusinessError1 = true
+  const cache1 = createQuotaCache(
+    async () => {
+      quotaAttempts1++
+      if (returnBusinessError1) {
+        return { ok: true, json: async () => ({ ok: false, error: { code: 'unavailable' } }) }
+      }
+      return { ok: true, json: async () => ({ ok: true, value: { quotas: {
+        'local-antigravity': { status: 'ok', groups: [{ windows: [{ window: '5h', remainingFraction: 0.72 }] }] },
+      } } }) }
+    },
+    () => clock1,
+    undefined,
+    {
+      fetchLocalAgents: async () => ({ ok: true, json: async () => ({ ok: true, value: {
+        available: true,
+        detected: [{ route: 'local-antigravity', name: 'Antigravity', signedIn: true, supportsQuota: true }],
+        profiles: [], custom: [],
+      } }) }),
+      fetchLocalAgentAccounts: async () => ({ ok: true, json: async () => ({ ok: true, value: { accounts: [] } }) }),
+      readBackend: async () => configuredCloudBackend,
+      readClaudeBilling: async () => ({ claudeViaOpenCode: false }),
+    },
+  )
+
+  const partial1 = await cache1.read()
+  assert.equal(partial1.status, 'loaded')
+  assert.equal(partial1.data.count, 2)
+  assert.equal(partial1.data.services.find(s => s.id === 'OpenCode Go').percent, 90)
+  assert.equal(partial1.data.services.find(s => s.id === 'OpenCode Zen').railText, '$9.85')
+  assert.equal(partial1.data.services.find(s => s.id === 'Antigravity').percent, undefined)
+  assert.equal(quotaAttempts1, 1)
+
+  // Immediate retry within 180s must NOT be deduped and recovers Antigravity once envelope is ok:true.
+  clock1 += 2000
+  returnBusinessError1 = false
+  const recovered1 = await cache1.read()
+  assert.equal(recovered1.status, 'loaded')
+  assert.equal(quotaAttempts1, 2)
+  assert.equal(recovered1.data.services.find(s => s.id === 'Antigravity').percent, 72)
+
+  // Once healthy, 180s throttle applies normally.
+  clock1 += 10000
+  assert.equal((await cache1.read()).status, 'deduped')
+  assert.equal(quotaAttempts1, 2)
+
+  // Non-discovery fallback branch: HTTP 200 { ok: false } also resets lastRead even when backend rows exist.
+  let clock2 = 1000, quotaAttempts2 = 0, returnBusinessError2 = true
+  const cache2 = createQuotaCache(
+    async () => {
+      quotaAttempts2++
+      if (returnBusinessError2) {
+        return { ok: true, json: async () => ({ ok: false, error: { code: 'unavailable' } }) }
+      }
+      return { ok: true, json: async () => ({ ok: true, value: { quotas: {
+        'local-codex-cli': { status: 'ok', groups: [{ windows: [{ window: '5h', remainingFraction: 0.88 }] }] },
+      } } }) }
+    },
+    () => clock2,
+    undefined,
+    {
+      readBackend: async () => configuredCloudBackend,
+      readClaudeBilling: async () => ({ claudeViaOpenCode: false }),
+    },
+  )
+
+  const partial2 = await cache2.read()
+  assert.equal(partial2.status, 'loaded')
+  assert.equal(partial2.data.services.find(s => s.id === 'OpenCode Go').percent, 90)
+  assert.equal(partial2.data.services.find(s => s.id === 'Codex'), undefined)
+  assert.equal(quotaAttempts2, 1)
+
+  clock2 += 2000
+  returnBusinessError2 = false
+  const recovered2 = await cache2.read()
+  assert.equal(recovered2.status, 'loaded')
+  assert.equal(quotaAttempts2, 2)
+  assert.equal(recovered2.data.services.find(s => s.id === 'Codex').percent, 88)
+
+  clock2 += 10000
+  assert.equal((await cache2.read()).status, 'deduped')
+  assert.equal(quotaAttempts2, 2)
+})
