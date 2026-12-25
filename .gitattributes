@@ -1,2 +1,3 @@
 # Generated entries must keep LF so a checkout matches the build bytes.
-/lib/*.js text eol=lf
+/lib/* text eol=lf
+/backend-ledger/* text eol=lf
