@@ -77,13 +77,6 @@ const main = document.querySelector('main')
 document.querySelector('#sidebar').onclick = () => main.toggleAttribute('data-sidebar')
 const before = query.get('layout') === 'before'
 const quotaMode = query.get('quota')
-let selfCheckCalls = 0
-const runSelfCheck = createQuotaSelfCheck({
-  readCodex:async () => { selfCheckCalls++; return {reason:'host-cache-miss'} },
-  readBackend:async () => window.fixtureBackendRows ?? [{provider:'go',status:'unknown',reason:'reference-unconfigured', raw:'fixture-private'},
-    {provider:'deepseek',status:'ok',balances:[{currency:'USD',amount:'2.50'}], raw:'fixture-private'}],
-})
-window.fixtureSelfCheckCalls = () => selfCheckCalls
 const quotaFixture = {ok:true,value:{quotas:{
   'local-codex-cli':{status:'ok',planType:'Plus',fetchedAt:1797984000000,groups:[{windows:[
     {window:'5 小时',remainingFraction:.62,resetAt:'2026-12-24T00:00:00Z'},
@@ -99,6 +92,26 @@ const quotaFixture = {ok:true,value:{quotas:{
   ] : [{windows:[{window:'每月',remainingFraction:.42}]}]},
   ...(quotaMode === 'grok' ? {'local-grok-cli':{status:'ok',groups:[{windows:[{window:'每周',remainingFraction:.68}]}]}} : {}),
 }}}
+const discoveryAgentsFixture = {ok:true,value:{available:true,detected:[
+  {route:'local-codex-cli',name:'Codex',signedIn:true,supportsQuota:true},
+  {route:'local-antigravity',name:'Antigravity',signedIn:true,supportsQuota:true},
+  {route:'local-claude-code',name:'Claude Code',signedIn:false,supportsQuota:true},
+  {route:'local-grok-cli',name:'Grok CLI',signedIn:false,supportsQuota:true},
+  {route:'local-opencode',name:'OpenCode',signedIn:true,supportsQuota:false},
+  {route:'local-gemini-cli',name:'Gemini CLI',signedIn:true,supportsQuota:false},
+],profiles:[
+  {id:'extra',baseRoute:'local-codex-cli',route:'local-codex-cli@extra',name:'extra',available:true,signedIn:true,supportsQuota:true},
+],custom:[]}}
+const discoveryBackendDefault = [
+  {provider:'go',status:'ok',windows:[
+    {window:'5h',remainingPercent:98,resetAt:'2026-12-25T13:00:00.000Z'},
+    {window:'weekly',remainingPercent:95,resetAt:'2026-12-31T16:00:00.000Z'},
+    {window:'monthly',remainingPercent:97,resetAt:'2027-01-24T16:00:00.000Z'},
+  ],access:{startsAt:'2026-12-01T00:00:00.000Z',endsAt:'2027-01-01T00:00:00.000Z'}},
+  {provider:'deepseek',status:'unknown',reason:'reference-unconfigured'},
+  {provider:'deepseek-account',status:'unknown',reason:'account-unsupported'},
+  {provider:'zen',status:'ok',amounts:{currency:'USD',balance:'9.846937',availableBalance:'9.846937',creditLimit:null}},
+]
 let quotaCalls = 0, quotaClock = 100
 const quotaCacheFixture = createQuotaCache(async () => {
   quotaCalls++
@@ -106,7 +119,12 @@ const quotaCacheFixture = createQuotaCache(async () => {
   return {ok:true,json:async () => quotaMode === 'empty' ? {ok:true,value:{quotas:{}}}
     : quotaMode === 'unavailable' ? {ok:true,value:{quotas:{'local-codex-cli':null,'local-claude-code':{status:'unsupported'}}}}
     : quotaFixture}
-}, () => quotaClock)
+}, () => quotaClock, undefined, quotaMode === 'discovery' ? {
+  fetchLocalAgents: async () => ({ok:true,json:async () => discoveryAgentsFixture}),
+  readBackend: async () => window.fixtureBackendRows ?? discoveryBackendDefault,
+  refreshBackend: async () => window.fixtureBackendRows ?? discoveryBackendDefault,
+  readClaudeBilling: async () => ({claudeViaOpenCode:true}),
+} : {})
 if (quotaMode === 'blocked') Object.defineProperty(window,'localStorage',{get(){throw new Error('storage unavailable fixture')}})
 let hiddenQuota = quotaMode ? readQuotaHidden() : []
 window.fixtureQuotaCalls = () => quotaCalls
@@ -164,8 +182,8 @@ for (const [id, title] of [
           controller.update(next)
         }
       }
-      async function readQuotaFixture() {
-        const {status} = await quotaCacheFixture.read()
+      async function readQuotaFixture(options) {
+        const {status} = await quotaCacheFixture.read(options)
         updateQuotaFixture()
         return status
       }
@@ -173,7 +191,7 @@ for (const [id, title] of [
         hiddenQuota = setQuotaVisibility(hiddenQuota,name,visible)
         saveQuotaHidden(hiddenQuota)
         updateQuotaFixture()
-      }, quotaMode === 'self-check' ? runSelfCheck : undefined)
+      })
       controller.update(model(data))
       if (quotaMode) readQuotaFixture()
     }

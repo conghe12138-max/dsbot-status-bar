@@ -4,8 +4,13 @@ export function createPlugin({ createElement: h, memo, useRef, useState, useEffe
   const inputDock = 'conversation.input.dock'
   const left = 'conversation.input.left'
   const settingsSlot = 'settings.section'
-  let checkQuota, listConfiguredRoutes
-  const quotaCache = createQuotaCache(undefined, Date.now, () => listConfiguredRoutes?.())
+  let listConfiguredRoutes, readBackend, refreshBackend, readClaudeBilling
+  const quotaCache = createQuotaCache(undefined, Date.now, () => listConfiguredRoutes?.(), {
+    useDiscovery: true,
+    readBackend: () => readBackend?.(),
+    refreshBackend: () => refreshBackend?.(),
+    readClaudeBilling: () => readClaudeBilling?.(),
+  })
   const knownSettingsReasons = new Set(['invalid-input','service-unavailable','credential-operation-failed','invalid-result'])
 
   function sanitizeKeyResult(result) {
@@ -25,8 +30,9 @@ export function createPlugin({ createElement: h, memo, useRef, useState, useEffe
       if (!ref.current) return undefined
       const unalign = alignBar(ref.current, sessionId)
       let live = true
-      async function readQuota() {
-        const result = await quotaCache.read()
+      const offCache = quotaCache.subscribe(next => { if (live) setQuota(next) })
+      async function readQuota(options) {
+        const result = await quotaCache.read(options)
         if (live) setQuota(result.data)
         return result.status
       }
@@ -35,11 +41,12 @@ export function createPlugin({ createElement: h, memo, useRef, useState, useEffe
         hidden = setQuotaVisibility(hidden,name,visible)
         saveQuotaHidden(hidden)
         setHiddenQuota(hidden)
-      }, checkQuota)
+      })
       detail.current = controller
       readQuota()
       return () => {
         live = false
+        offCache()
         controller.destroy()
         detail.current = null
         unalign()
@@ -106,7 +113,7 @@ export function createPlugin({ createElement: h, memo, useRef, useState, useEffe
         new Promise(resolve => signal.addEventListener('abort', () => resolve([]), {once:true})),
       ])
     }
-    checkQuota ??= createQuotaSelfCheck({readBackend: () => {
+    readBackend = () => {
       const rpc = ctx.connection?.rpc
       if (!rpc) return null
       const signal = AbortSignal.timeout(15000)
@@ -114,7 +121,25 @@ export function createPlugin({ createElement: h, memo, useRef, useState, useEffe
         rpc.call('/api', 'statusBarQuota/check', {args:{}}).then(result => result?.ok === true ? result.value : null),
         new Promise(resolve => signal.addEventListener('abort', () => resolve(null), {once:true})),
       ])
-    }})
+    }
+    refreshBackend = () => {
+      const rpc = ctx.connection?.rpc
+      if (!rpc) return null
+      const signal = AbortSignal.timeout(15000)
+      return Promise.race([
+        rpc.call('/api', 'statusBarQuota/refresh', {args:{}}).then(result => result?.ok === true ? result.value : null),
+        new Promise(resolve => signal.addEventListener('abort', () => resolve(null), {once:true})),
+      ])
+    }
+    readClaudeBilling = () => {
+      const rpc = ctx.connection?.rpc
+      if (!rpc) return null
+      const signal = AbortSignal.timeout(3000)
+      return Promise.race([
+        rpc.call('/api', 'statusBarQuota/claudeBilling', {args:{}}).then(result => result?.ok === true ? result.value : null),
+        new Promise(resolve => signal.addEventListener('abort', () => resolve(null), {once:true})),
+      ])
+    }
     const callFixedKey = run => {
       const rpc = ctx.connection?.rpc
       if (!rpc) return Promise.resolve({ok:false, reason:'rpc-unavailable'})
@@ -128,10 +153,7 @@ export function createPlugin({ createElement: h, memo, useRef, useState, useEffe
       readStatus: () => callFixedKey(rpc => rpc.call('/api', 'statusBarQuota/openCodeKeyStatus', {args:{}})),
       saveKey: value => callFixedKey(rpc => rpc.call('/api', 'statusBarQuota/setOpenCodeKey', {args:{value}})),
       clearKey: () => callFixedKey(rpc => rpc.call('/api', 'statusBarQuota/clearOpenCodeKey', {args:{}})),
-      onChanged: () => {
-        quotaCache.invalidate()
-        checkQuota?.invalidate?.()
-      },
+      onChanged: () => { quotaCache.invalidate() },
     })
     ctx.effect(() => {
       const style = document.createElement('style')
