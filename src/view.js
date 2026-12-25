@@ -66,30 +66,53 @@ function icon(h, kind, value) {
       : {key,d,fill:'currentColor'})))
 }
 
-function quotaMark(h,name) {
-  const mark = quotaLogos[name]
+function fallbackInitial(name) {
+  const parts = String(name || '').trim().split(/[\s_-]+/).filter(Boolean)
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase()
+  const clean = String(name || '').replace(/[^A-Za-z0-9]/g, '')
+  return (clean.slice(0, 2) || '?').toUpperCase()
+}
+
+export function quotaMark(h, service) {
+  const key = typeof service === 'string' ? service : (service?.logo ?? service?.id ?? service?.name)
+  const mark = quotaLogos[key]
   if (mark?.kind === 'image') return h('img',{className:'dsbs-quota-mark',src:mark.src,alt:'',width:12,height:12})
   if (mark?.kind === 'path') return h('svg',{className:'dsbs-quota-mark',viewBox:'0 0 64 64',focusable:'false'},
     h('rect',{width:64,height:64,rx:16,fill:'#fff'}),
     h('path',{d:mark.d,fill:'#'+mark.hex,transform:'translate(14 14) scale(1.5)'}))
-  return h('span',{className:'dsbs-quota-mark dsbs-quota-initial'},'GX')
+  if (mark?.kind === 'badge-svg') return h('svg',{className:'dsbs-quota-mark',viewBox:'0 0 16 16',focusable:'false'},
+    h('rect',{width:16,height:16,rx:4,fill:mark.bg}),
+    h('path',{d:mark.d,fill:mark.fg}))
+  if (mark?.kind === 'text') return h('span',{className:'dsbs-quota-mark dsbs-quota-initial'},mark.text)
+  return h('span',{className:'dsbs-quota-mark dsbs-quota-initial'},fallbackInitial(typeof service === 'string' ? service : service?.name))
+}
+
+function quotaReadingText(service) {
+  if (service.kind === 'balance') return service.railText ?? '—'
+  return quotaPercent(service.percent)
 }
 
 function quotaButton(h, data, hidden = []) {
-  const services = data.services.filter(({name}) => !hidden.includes(name))
-  const count = services.filter(({percent}) => percent !== undefined).length
-  const allHidden = data.services.length > 0 && services.length === 0
+  const eligible = data.services.filter(service => service.railEligible !== false)
+  const services = eligible.filter(service => !hidden.includes(service.id ?? service.name))
+  const count = services.filter(service => service.kind === 'balance'
+    ? typeof service.railText === 'string'
+    : service.percent !== undefined).length
+  const allHidden = eligible.length > 0 && services.length === 0
   const blank = allHidden ? '额度 · 0 ▾' : '额度 —'
   const stale = services.some(service => service.stale)
-  const label = services.map(x => x.name + (x.percent === undefined ? ' 暂无缓存' : ' 剩余 ' + quotaPercent(x.percent))).join('，')
+  const label = services.map(x => {
+    if (x.kind === 'balance') return x.name + (x.railText ? ' 余额 ' + x.railText : ' 暂无数据')
+    return x.name + (x.percent === undefined ? ' 暂无数据' : ' 剩余 ' + quotaPercent(x.percent))
+  }).join('，')
   return h('button', {type:'button',className:'dsbs-pill dsbs-quota',
     'data-dsbs-reading':'quota','aria-haspopup':'dialog','aria-expanded':'false',
     'aria-label':label ? '本机订阅额度：' + label + (stale ? '，数据较旧' : '') :
       allHidden ? '本机订阅额度：状态栏已隐藏全部服务，可打开重新勾选' : '本机订阅额度：暂无数据'},
   h('span',{className:'dsbs-quota-wide','aria-hidden':'true'}, ...(services.length
-    ? services.map(({name,percent}) => h('span',{key:name,className:'dsbs-quota-service'},
-      quotaMark(h,name),
-      name + ' ' + quotaPercent(percent)))
+    ? services.map(service => h('span',{key:service.id ?? service.name,className:'dsbs-quota-service'},
+      quotaMark(h,service),
+      service.name + ' ' + quotaReadingText(service)))
     : [blank])),
   h('span',{className:'dsbs-quota-narrow','aria-hidden':'true'},count ? '额度 · ' + count + ' ▾' : blank))
 }

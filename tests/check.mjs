@@ -32,11 +32,13 @@ let service, lookups = 0
 apply({register(namespace, value) { assert.equal(namespace,'statusBarQuota'); service = value },
   get(name) { lookups++; assert.equal(name,'llm'); return {listProviders:() => [
     {id:'local-codex-cli@work', ignored:'fixture-private'}, {id:'local-claude-code@personal'},
-    {id:'local-codex-cli@work'}, {id:'local-grok-cli@bad@id'}, {id:'local-acp-other@work'},
-  ]} }})
+    {id:'local-codex-cli@work'}, {id:'local-antigravity'}, {id:'local-opencode'},
+    {id:'local-gemini-cli@team'}, {id:'local-grok-cli@bad@id'}, {id:'not-local-provider'},
+  ]} }}, {detectClaudeViaOpenCode: async () => false})
 assert.equal(lookups,0)
-assert.deepEqual(service.remoteLabels,['check','routes','openCodeKeyStatus','setOpenCodeKey','clearOpenCodeKey'])
-assert.deepEqual(await service.routes(),['local-codex-cli@work','local-claude-code@personal'])
+assert.deepEqual(service.remoteLabels,['check','refresh','routes','claudeBilling','openCodeKeyStatus','setOpenCodeKey','clearOpenCodeKey'])
+assert.deepEqual(await service.routes(),['local-codex-cli@work','local-claude-code@personal','local-antigravity','local-opencode','local-gemini-cli@team'])
+assert.deepEqual(await service.claudeBilling(), {claudeViaOpenCode:false})
 assert.equal(lookups,1)
 assert.equal(contracts.length, 5)
 const invalid = [undefined, null, Infinity, -Infinity, NaN, -1, '1', false, {}, []]
@@ -257,7 +259,7 @@ await Promise.resolve()
 assert.equal(calls,1)
 resolveQuota({ok:true,json:async () => quotaEnvelope})
 assert.deepEqual((await readingQuota).data,quotaData)
-quotaNow += 59999
+quotaNow += 179999
 assert.equal((await quotaCache.read()).status,'deduped')
 assert.equal(calls,1)
 for (const fail of [
@@ -266,14 +268,17 @@ for (const fail of [
   () => ({ok:true,json:async () => { throw new SyntaxError('non-JSON fixture') }}),
   () => ({ok:true,json:async () => ({ok:false,error:'host fixture'})}),
 ]) {
-  quotaNow += 60000
+  quotaNow += 180000
   reply = fail
   const result = await quotaCache.read()
   assert.equal(result.status,'empty')
   assert.deepEqual(result.data.services,[])
 }
 assert.equal(calls,5)
-console.log('PASS quota normalization, lowest route, disabled and missing values, clocks, 60s dedupe and silent failures')
+reply = () => ({ok:true,json:async () => quotaEnvelope})
+assert.equal((await quotaCache.read({force:true})).status,'loaded')
+assert.equal(calls,6)
+console.log('PASS quota normalization, lowest route, disabled and missing values, clocks, 180s throttle, manual force refresh and silent failures')
 
 const preferenceKey = 'dsbot-status-bar.quota.hidden.v1'
 const storageState = Object.getOwnPropertyDescriptor(globalThis,'localStorage')
@@ -283,18 +288,19 @@ try {
     getItem(key) { assert.equal(key,preferenceKey); return rawPreference },
     setItem(key,value) { assert.equal(key,preferenceKey); storageWrites++; rawPreference = value },
   }})
-  for (const invalid of [null,'bad JSON','{}','"Codex"','["Claude",null]','["Grok","Unknown"]']) {
+  for (const invalid of [null,'bad JSON','{}','"Codex"','["Claude",null]','["bad/id"]','["' + 'a'.repeat(50) + '"]']) {
     rawPreference = invalid
     assert.deepEqual(readQuotaHidden(),[])
   }
-  saveQuotaHidden(['Codex','other'])
+  saveQuotaHidden(['Codex','bad/id'])
   saveQuotaHidden({key:'arbitrary'})
+  saveQuotaHidden(Array.from({length:33},(_,i)=>'svc' + i))
   assert.equal(storageWrites,0)
-  saveQuotaHidden(['Claude','Claude','Codex'])
-  assert.equal(rawPreference,'["Claude","Codex"]')
-  assert.deepEqual(readQuotaHidden(),['Claude','Codex'])
-  assert.deepEqual(setQuotaVisibility(readQuotaHidden(),'Claude',true),['Codex'])
-  assert.deepEqual(setQuotaVisibility(readQuotaHidden(),'Other',false),['Claude','Codex'])
+  saveQuotaHidden(['Claude','Claude','Codex','OpenCode Go','OpenCode Zen'])
+  assert.equal(rawPreference,'["Claude","Codex","OpenCode Go","OpenCode Zen"]')
+  assert.deepEqual(readQuotaHidden(),['Claude','Codex','OpenCode Go','OpenCode Zen'])
+  assert.deepEqual(setQuotaVisibility(readQuotaHidden(),'Claude',true),['Codex','OpenCode Go','OpenCode Zen'])
+  assert.deepEqual(setQuotaVisibility(readQuotaHidden(),'bad/id',false),['Claude','Codex','OpenCode Go','OpenCode Zen'])
   Object.defineProperty(globalThis,'localStorage',{configurable:true,get(){ throw new Error('blocked storage') }})
   assert.deepEqual(readQuotaHidden(),[])
   assert.doesNotThrow(()=>saveQuotaHidden(['Claude']))
@@ -302,17 +308,37 @@ try {
   if (storageState) Object.defineProperty(globalThis,'localStorage',storageState)
   else delete globalThis.localStorage
 }
-console.log('PASS quota preference: one exact key, schema validation, round trip and unavailable storage')
+console.log('PASS quota preference: one exact key, controlled service ID whitelist, round trip and unavailable storage')
 
 const body = readFileSync(new URL('lib/client.js', bundle), 'utf8')
+const allowedAgentsRequest = [
+  "  return fetch('api/bot', {",
+  "    method:'POST',",
+  "    credentials:'same-origin',",
+  "    headers:{'content-type':'application/json'},",
+  "    body: JSON.stringify({endpoint:'local-agents', payload:{}}),",
+  "    ...(typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'",
+  "      ? {signal:AbortSignal.timeout(15000)} : {}),",
+  '  })',
+].join('\n')
+const allowedAccountsRequest = [
+  "  return fetch('api/bot', {",
+  "    method:'POST',",
+  "    credentials:'same-origin',",
+  "    headers:{'content-type':'application/json'},",
+  "    body: JSON.stringify({endpoint:'local-agent-accounts', payload:{}}),",
+  "    ...(typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'",
+  "      ? {signal:AbortSignal.timeout(15000)} : {}),",
+  '  })',
+].join('\n')
 const allowedQuotaRequest = [
   "  return fetch('api/bot', {",
   "    method:'POST',",
   "    credentials:'same-origin',",
   "    headers:{'content-type':'application/json'},",
-  "    body: JSON.stringify({endpoint:'local-agent-quotas', payload:{cachedOnly:true, routes}}),",
+  "    body: JSON.stringify({endpoint:'local-agent-quotas', payload: refresh ? {routes, refresh:true} : {routes}}),",
   "    ...(typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'",
-  "      ? {signal:AbortSignal.timeout(8000)} : {}),",
+  "      ? {signal:AbortSignal.timeout(25000)} : {}),",
   '  })',
 ].join('\n')
 const allowedStorage = [
@@ -320,9 +346,13 @@ const allowedStorage = [
   "localStorage.setItem('dsbot-status-bar.quota.hidden.v1',JSON.stringify([...new Set(list)]))",
 ]
 function checkBoundaries(code) {
-  assert.equal(code.split(allowedQuotaRequest).length,2,'exactly one allowlisted cache request')
+  assert.equal(code.split(allowedAgentsRequest).length,2,'exactly one allowlisted local-agents request')
+  code = code.replace(allowedAgentsRequest,'')
+  assert.equal(code.split(allowedAccountsRequest).length,2,'exactly one allowlisted local-agent-accounts request')
+  code = code.replace(allowedAccountsRequest,'')
+  assert.equal(code.split(allowedQuotaRequest).length,2,'exactly one allowlisted quota request')
   code = code.replace(allowedQuotaRequest,'')
-  for (const method of ['check','routes','openCodeKeyStatus','clearOpenCodeKey']) {
+  for (const method of ['check','refresh','routes','claudeBilling','openCodeKeyStatus','clearOpenCodeKey']) {
     const rpc = "rpc.call('/api', 'statusBarQuota/" + method + "', {args:{}})"
     assert.equal(code.split(rpc).length,2,'exactly one allowlisted RPC per purpose: ' + method)
     code = code.replace(rpc,'')
@@ -331,7 +361,7 @@ function checkBoundaries(code) {
   assert.equal(code.split(setKeyRpc).length,2,'exactly one allowlisted fixed-key write RPC')
   code = code.replace(setKeyRpc,'')
   assert.doesNotMatch(code,/\brpc\s*\.\s*call\b/)
-  assert.doesNotMatch(code,/\bremote\s*\.\s*credentials\b|['"]credentials\/|plugins\.bundle\.config|plugins\.item/)
+  assert.doesNotMatch(code,/\bremote\s*\.\s*credentials\b|['"]credentials\/|plugins\.bundle\.config|plugins\.item|['"] UTC['"]/)
   for (const allowed of allowedStorage) {
     assert.equal(code.split(allowed).length,2,'exactly one allowlisted preference operation')
     code = code.replace(allowed,'')

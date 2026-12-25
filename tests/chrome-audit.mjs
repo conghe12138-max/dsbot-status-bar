@@ -479,8 +479,8 @@ try {
       panel.side==='top' && Math.abs(panel.panel.bottom + 8 - panel.trigger.top)<=1 && panel.panel.left>=12 && panel.panel.right<=w-12 &&
       panel.panel.bottom < panel.rail.top,
     label+' quota panel geometry/top layer')
-    quotaVerify(['更新于','数据较旧','Plus','Pro','5 小时','每周','每月','重置：','不额外发请求'].every(x=>panel.text.includes(x)) &&
-      !panel.text.includes('10%'),label+' detail fields and disabled window')
+    quotaVerify(['更新于','北京时间','数据较旧','Plus','Pro','5 小时','每周','每月','重置：','3 分钟内存缓存'].every(x=>panel.text.includes(x)) &&
+      !panel.text.includes('10%') && !panel.text.includes('UTC'),label+' detail fields, Beijing time and disabled window')
     quotaVerify(await evaluate('fixtureQuotaCalls()===1'),label+' opening deduped')
     if (w===320 || w===1440) await picture('quota-'+theme+'-'+w+'-panel.png')
     quotaLayouts.push({theme,w,layout,panel})
@@ -499,7 +499,7 @@ try {
   quotaVerify(await evaluate("document.activeElement.matches('input[type=checkbox][data-quota-choice]')"),'Tab reaches first service checkbox')
   for (let i=0;i<4;i++) await key('Tab',9)
   await key('Enter',13)
-  quotaVerify(await evaluate("document.querySelector('.dsbs-panel-quota [role=status]').textContent==='60 秒内不重复读取' && fixtureQuotaCalls()===1"),'manual read deduped')
+  quotaVerify(await evaluate("document.querySelector('.dsbs-panel-quota [role=status]').textContent==='已刷新最新额度' && fixtureQuotaCalls()===2"),'manual refresh bypasses 3-minute cache')
   await key('Escape',27)
   quotaVerify(!(await panelAudit()) && await evaluate("document.activeElement.dataset.dsbsReading==='quota'"),'Escape restores quota focus')
   await key(' ',32,'Space')
@@ -516,18 +516,18 @@ try {
     await cdp('Input.dispatchMouseEvent',{type,x:5,y:32,button:'left',clickCount:1})
   }
   quotaVerify(!(await panelAudit()) && await evaluate("document.activeElement.dataset.dsbsReading==='quota'"),'outside click restores quota focus')
-  await evaluate("fixtureQuotaAdvance(60000); new Promise(resolve=>setTimeout(resolve,150))")
-  quotaVerify(await evaluate('fixtureQuotaCalls()===1'),'idle after 60 seconds does not read')
+  await evaluate("fixtureQuotaAdvance(180000); new Promise(resolve=>setTimeout(resolve,150))")
+  quotaVerify(await evaluate('fixtureQuotaCalls()===2'),'idle after 180 seconds does not poll')
   await evaluate("fixtureSwitch('quota-replacement',fixtureSample)")
-  quotaVerify(await evaluate('fixtureQuotaCalls()===2'),'session switch may read after cooldown')
-  await evaluate('fixtureQuotaAdvance(60000)')
+  quotaVerify(await evaluate('fixtureQuotaCalls()===3'),'session switch may read after 3-minute cooldown')
+  await evaluate('fixtureQuotaAdvance(180000)')
   await move(quota,true)
-  quotaVerify(await evaluate('fixtureQuotaCalls()===3'),'opening may read after cooldown')
+  quotaVerify(await evaluate('fixtureQuotaCalls()===4'),'opening may read after 3-minute cooldown')
   for (const mode of ['empty','failure']) {
     await navigate('light',false,true,mode)
     quotaVerify(await evaluate(`document.querySelector('${quota}').innerText==='额度 —' && fixtureQuotaCalls()===1`),mode+' quiet fallback')
     await move(quota,true)
-    quotaVerify((await panelAudit())?.text.includes('暂时没有可读的额度缓存'),mode+' fallback detail')
+    quotaVerify((await panelAudit())?.text.includes('暂时没有已识别的订阅或可用额度'),mode+' fallback detail')
   }
   await resize(1024,720)
   await navigate('light',false,true,'partial')
@@ -538,84 +538,40 @@ try {
   })()`)
   quotaVerify(marks.length===3 && marks[0][0]==='Codex 62%' && marks[0][1] && marks[1][0]==='Claude —' &&
     marks[1][2]==='#D97757' && marks[2][0]==='Antigravity —' && marks[2][1],'inline PNGs and official Claude path with both unavailable states')
-  await move(quota,true)
-  quotaVerify((await panelAudit())?.text.includes('到 DS Bot 设置页刷新宿主缓存后再点读缓存'),'unavailable services name the host refresh path')
   await picture('quota-partial-wide.png')
-  await navigate('light',false,true,'self-check')
+
+  // v0.2.1 unified auto-discovery mode: Codex + Antigravity + OpenCode Go + OpenCode Zen on rail,
+  // Claude Code via OpenCode note in popover only, Gemini CLI collapsed, signed-out Grok & DeepSeek Account hidden, Beijing time (0 UTC).
+  await navigate('light',false,true,'discovery')
+  const discRail = await evaluate(`(() => {
+    const button=document.querySelector('${quota}')
+    return {
+      text:button.innerText,
+      initials:[...button.querySelectorAll('.dsbs-quota-initial')].map(x=>x.textContent),
+      svgs:button.querySelectorAll('svg.dsbs-quota-mark').length,
+    }
+  })()`)
+  quotaVerify(['Codex 62%','Antigravity 42%','Go 95%','Zen $9.85'].every(x=>discRail.text.includes(x))
+    && !discRail.text.includes('Claude') && !discRail.text.includes('Grok') && !discRail.text.includes('Gemini')
+    && discRail.initials.length === 0 && discRail.svgs === 2,'discovery rail shows Codex/Antigravity/Go/Zen with dedicated icons and zero GX')
   await move(quota,true)
-  quotaVerify(await evaluate('fixtureSelfCheckCalls()===0'),'opening panel does not start self-check')
-  const selfCheckButton = '[data-dsbs-self-check]'
-  await evaluate(`document.querySelector('${selfCheckButton}').click()`)
-  const selfCheckPanel = await panelAudit()
-  const accountNotice = 'DeepSeek 账号'
-  quotaVerify(['Codex：未知 · 缓存为空','OpenCode Go：未知 · 凭据未配置或官方端点未确认','DeepSeek：2.50 USD','Zen：未知 · 后端未连通']
-    .every(x => selfCheckPanel?.text.includes(x)) && !selfCheckPanel.text.includes('fixture-private') && !selfCheckPanel.text.includes(accountNotice),
-    'self-check presents only sanitized rows')
-  await key('Escape',27)
+  const discPanel = await panelAudit()
+  quotaVerify(['OpenCode Go','OpenCode Zen','可用余额','9.846937 USD','Claude Code','走 OpenCode 计费','北京时间','2027-01-01 08:00 北京时间','已识别本地 Agent']
+    .every(x=>discPanel?.text.includes(x)) && !discPanel.text.includes('UTC') && !discPanel.text.includes('Grok') && !discPanel.text.includes('DeepSeek 账号'),
+    'discovery popover unifies Go/Zen/Claude-note/collapsed-unsupported with Beijing time and zero UTC')
+  quotaVerify(await evaluate("document.querySelector('[data-dsbs-unsupported-agents]').open === false && document.querySelector('[data-dsbs-unsupported-agents]').textContent.includes('Gemini CLI')"),
+    'unsupported CLI agents collapsed by default')
+  await picture('quota-v021-discovery-light.png')
+  await navigate('dark',false,true,'discovery')
   await move(quota,true)
-  await evaluate(`document.querySelector('${selfCheckButton}').click()`)
-  quotaVerify(await evaluate(`fixtureSelfCheckCalls()===1 && document.querySelector('${selfCheckButton}').disabled`),
-    'self-check remains one-shot when reopening the panel')
-  await picture('quota-self-check.png')
-  for (const [amounts, expected] of [
-    [{currency:'USD',balance:'2',availableBalance:'1.23456789',creditLimit:'3'},
-      'Zen：可用余额 1.23456789 USD / 账户余额 2 USD / 信用额度 3 USD'],
-    [{currency:'USD',balance:null,availableBalance:'0',creditLimit:'3'},
-      'Zen：可用余额 0 USD / 账户余额 未知 / 信用额度 3 USD'],
-  ]) {
-    await navigate('light',false,true,'self-check')
-    await evaluate('window.fixtureBackendRows = ' + JSON.stringify([{provider:'zen',status:'ok',amounts}]))
-    await move(quota,true)
-    await evaluate(`document.querySelector('${selfCheckButton}').click()`)
-    quotaVerify((await panelAudit())?.text.includes(expected),'Zen presents each labelled amount: ' + expected)
-  }
-  await navigate('light',false,true,'self-check')
-  await evaluate('window.fixtureBackendRows = ' + JSON.stringify([{provider:'go',status:'ok',windows:[
-    {window:'5h',remainingPercent:0,resetAt:'2026-12-25T00:00:00.000Z'},
-    {window:'weekly',remainingPercent:67},
-  ],access:{endsAt:'2027-01-01T00:00:00.000Z'}}]))
-  await move(quota,true)
-  await evaluate(`document.querySelector('${selfCheckButton}').click()`)
-  const goText = (await panelAudit())?.text ?? ''
-  quotaVerify(['5h 0%（重置 2026-12-25 00:00 UTC）','weekly 67%','monthly 未知','有效期 未知 至 2027-01-01 00:00 UTC']
-    .every(x => goText.includes(x)),'Go shows partial meters, reset time and validity after remaining counts')
-  const accountHost = fixtureHost()
-  accountHost.list.splice(0,accountHost.list.length,{provider:'deepseek-account',settingsNs:'models',settingsPath:['ds']})
-  const accountRows = await accountHost.check()
-  await navigate('light',false,true,'self-check')
-  await evaluate('window.fixtureBackendRows = ' + JSON.stringify(accountRows))
-  await move(quota,true)
-  await evaluate(`document.querySelector('${selfCheckButton}').click()`)
-  const accountPanel = await panelAudit()
-  quotaVerify(accountHost.calls.fetch.length === 0 && accountHost.calls.describe.every(ref => ref === 'DSBOT_OPENCODE_USAGE_KEY')
-    && accountHost.calls.resolve.length === 0 && accountPanel && !accountPanel.text.includes(accountNotice)
-    && !accountPanel.text.includes('2.50 USD'),'DeepSeek Account row stays hidden without credential or network calls')
-  await picture('quota-account-hidden.png')
-  for (const [host, expected] of [
-    [fixtureHost({missingService:'credentials'}), ['宿主凭据或配置服务不可用','宿主凭据或配置服务不可用']],
-    [fixtureHost({usage:{configured:false},
-      deepseek:{resolution:() => { throw Error('fixture-private') }}}),
-      ['凭据未配置或官方端点未确认','宿主凭据解析失败']],
-    [fixtureHost({usage:{resolution:() => ({value:''})},deepseek:{description:() => null}}),
-      ['宿主返回的凭据信息无效','宿主返回的凭据信息无效']],
-  ]) {
-    const rows = await host.check()
-    await navigate('light',false,true,'self-check')
-    await evaluate('window.fixtureBackendRows = ' + JSON.stringify(rows))
-    await move(quota,true)
-    await evaluate(`document.querySelector('${selfCheckButton}').click()`)
-    const panel = await panelAudit()
-    quotaVerify(host.calls.fetch.length === 0 &&
-      ['OpenCode Go','DeepSeek'].every((service,index) => panel?.text.includes(service + '：未知 · ' + expected[index]))
-      && !/fixture-private|UNKNOWN_FIXTURE|synthetic-fixture/.test(panel.text),
-      'credential failure reaches DOM without upstream request or private fields: ' + expected.join(' / '))
-  }
+  await picture('quota-v021-discovery-dark.png')
+
   await resize(400,720)
   await navigate('dark',false,true,'unavailable')
   quotaVerify(await evaluate(`document.querySelector('${quota}').innerText==='额度 —'`),'all-placeholder compact reading')
   await move(quota,true)
   const shortFallback = await panelAudit()
-  quotaVerify(['Codex','Claude','暂无可读缓存'].every(x=>(shortFallback.text||'').includes(x)), 'all-placeholder names in dialog')
+  quotaVerify(['Codex','Claude','暂无可读数据'].every(x=>(shortFallback.text||'').includes(x)), 'all-placeholder names in dialog')
 
   const tallComposer = []
   for (const [w,h,theme] of [[1024,720,'light'],[320,320,'dark']]) {

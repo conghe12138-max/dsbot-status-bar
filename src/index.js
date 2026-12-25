@@ -1,3 +1,6 @@
+import { readFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { createBackendCheck } from './backend-quota.mjs'
 
@@ -26,6 +29,34 @@ function officialURL(value, route) {
     const url = new URL(value)
     return url.origin === route.origin && !url.username && !url.password && !url.search && !url.hash
   } catch { return false }
+}
+
+function isOpenCodeHost(value) {
+  if (typeof value !== 'string' || !value.trim()) return false
+  try {
+    const host = new URL(value.trim()).hostname.toLowerCase()
+    return host === 'opencode.ai' || host.endsWith('.opencode.ai')
+  } catch { return false }
+}
+
+// Read-only domain check on Claude Code settings; never reads or returns keys, tokens or paths.
+export async function detectClaudeViaOpenCode({ readText } = {}) {
+  try {
+    const raw = typeof readText === 'function'
+      ? await readText()
+      : await readFile(join(homedir(), '.claude', 'settings.json'), 'utf8')
+    if (typeof raw !== 'string' || !raw.trim()) return false
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false
+    const env = parsed.env && typeof parsed.env === 'object' && !Array.isArray(parsed.env) ? parsed.env : {}
+    const candidates = [
+      env.ANTHROPIC_BASE_URL, env.ANTHROPIC_API_URL,
+      parsed.baseURL, parsed.baseUrl, parsed.apiUrl,
+    ]
+    return candidates.some(isOpenCodeHost)
+  } catch {
+    return false
+  }
 }
 
 async function readReference(credentials, ref, signal) {
@@ -97,10 +128,13 @@ async function readCredential(ctx, provider, signal) {
 
 export const name = 'dsbot-status-bar'
 export class StatusBarQuota extends TypertRemoteService {
-  constructor(ctx) {
+  constructor(ctx, options = {}) {
     super(ctx, 'statusBarQuota')
     this.hostCtx = ctx
     this.listProviders = () => ctx.get('llm')?.listProviders?.()
+    this.detectClaude = typeof options?.detectClaudeViaOpenCode === 'function'
+      ? options.detectClaudeViaOpenCode
+      : () => detectClaudeViaOpenCode()
     this.runCheck = createBackendCheck({
       resolveCredential: (provider,signal) => readCredential(ctx,provider,signal),
     })
@@ -109,14 +143,23 @@ export class StatusBarQuota extends TypertRemoteService {
     })
   }
   async check() { return this.runCheck() }
+  async refresh() { return this.runCheck.refresh() }
   async routes() {
-    // The in-memory DSH provider registry already lists the host's registered local profiles.
+    // The in-memory DSH provider registry lists registered local agent routes.
     // Do not trigger account sign-in checks, model discovery or executable scanning.
     const listed = this.listProviders()
     if (!Array.isArray(listed)) return []
-    const allowed = /^local-(?:codex-cli|claude-code|antigravity|grok-cli)@[a-z0-9][a-z0-9_-]{0,31}$/
+    const allowed = /^local-[a-z0-9][a-z0-9-]{0,31}(?:@[a-z0-9][a-z0-9_-]{0,31})?$/
     return [...new Set(listed.map(row => row?.id)
       .filter(id => typeof id === 'string' && allowed.test(id)))]
+  }
+  async claudeBilling() {
+    assertNoExtraArgs(arguments)
+    try {
+      return {claudeViaOpenCode:Boolean(await this.detectClaude())}
+    } catch {
+      return {claudeViaOpenCode:false}
+    }
   }
   async openCodeKeyStatus() {
     assertNoExtraArgs(arguments)
@@ -143,7 +186,7 @@ export class StatusBarQuota extends TypertRemoteService {
     return describeFixedOpenCodeKey(this.hostCtx)
   }
 }
-for (const label of ['check','routes','openCodeKeyStatus','setOpenCodeKey','clearOpenCodeKey']) {
+for (const label of ['check','refresh','routes','claudeBilling','openCodeKeyStatus','setOpenCodeKey','clearOpenCodeKey']) {
   const initializers = []
   Remote(label)(undefined, {
     kind: 'method', name: label, static: false, private: false,
@@ -151,4 +194,4 @@ for (const label of ['check','routes','openCodeKeyStatus','setOpenCodeKey','clea
   })
   for (const fn of initializers) fn.call(Object.create(StatusBarQuota.prototype))
 }
-export function apply(ctx) { new StatusBarQuota(ctx) }
+export function apply(ctx, options) { new StatusBarQuota(ctx, options) }

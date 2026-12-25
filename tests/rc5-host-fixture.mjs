@@ -15,7 +15,7 @@ const hook = registerHooks({
 let apply
 try { ({apply} = await import('../src/index.js')) } finally { hook.deregister() }
 
-export function fixtureHost({go = {}, usage = {configured:false}, deepseek = {}, missingService, getOverride} = {}) {
+export function fixtureHost({go = {}, usage = {configured:false}, deepseek = {}, missingService, getOverride, claudeViaOpenCode = false} = {}) {
   const calls = {describe:[], resolve:[], fetch:[]}
   const writes = {set:[], unset:[]}
   const store = new Map()
@@ -74,7 +74,10 @@ export function fixtureHost({go = {}, usage = {configured:false}, deepseek = {},
   let service
   function mount() {
     if (!service) {
-      apply({register(value) { service = value }, get:name => name === missingService ? undefined : services[name]})
+      apply(
+        {register(value) { service = value }, get:name => name === missingService ? undefined : services[name]},
+        {detectClaudeViaOpenCode: async () => claudeViaOpenCode},
+      )
     }
     return service
   }
