@@ -8,9 +8,9 @@ const root = fileURLToPath(new URL('../', import.meta.url))
 const scratch = join(root, '.tmp')
 mkdirSync(scratch, {recursive:true})
 const tmp = mkdtempSync(join(scratch, 'build-check-'))
-const entries = ['client.js','index.js']
+const entries = ['backend-quota.mjs','client.js','index.js']
 try {
-  for (const file of ['build.mjs','package.json','cordis.patch.yml','README.md','LICENSE','src','tests/preview.html']) {
+  for (const file of ['build.mjs','package.json','cordis.patch.yml','README.md','LICENSE','src','backend-ledger','tests/preview.html']) {
     cpSync(join(root,file),join(tmp,file),{recursive:true})
   }
   const run = spawnSync(process.execPath, ['build.mjs'], {cwd:tmp, timeout:90000, encoding:'utf8', windowsHide:true})

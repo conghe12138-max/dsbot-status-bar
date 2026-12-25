@@ -3,15 +3,41 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { pathToFileURL } from 'node:url'
+import { registerHooks } from 'node:module'
 import { display, contracts, summarize, detailInputs, detailHit, duration } from '../src/metrics.js'
 import { renderBar, visibleSpeed } from '../src/view.js'
 import { createQuotaCache, normalizeQuota, readQuotaHidden, saveQuotaHidden, setQuotaVisibility } from '../src/quota.js'
 import { getDetails } from '../src/details.js'
 import { alignBar } from '../src/align.js'
 const bundle = pathToFileURL(resolve(process.argv[2] || 'dist/dsbot-status-bar') + '/')
+const hostFixtures = {
+  '@deepseek-ai/dsh-credentials': 'export const credentialRef = name => ({name})',
+  '@deepseek-ai/dsh-typert-protocol': `
+    export class TypertRemoteService { constructor(ctx, namespace) { ctx.register(namespace, this) } }
+    export const Remote = label => (_, decorator) => decorator.addInitializer(function () {
+      (Object.getPrototypeOf(this).remoteLabels ??= []).push(label)
+    })
+  `,
+}
+const hook = registerHooks({
+  resolve(specifier, context, next) {
+    if (Object.hasOwn(hostFixtures,specifier)) return {shortCircuit:true,
+      url:'data:text/javascript,' + encodeURIComponent(hostFixtures[specifier])}
+    return next(specifier,context)
+  },
+})
 const { apply } = await import(new URL('lib/index.js', bundle))
-
-assert.equal(apply(), undefined)
+hook.deregister()
+let service, lookups = 0
+apply({register(namespace, value) { assert.equal(namespace,'statusBarQuota'); service = value },
+  get(name) { lookups++; assert.equal(name,'llm'); return {listProviders:() => [
+    {id:'local-codex-cli@work', ignored:'fixture-private'}, {id:'local-claude-code@personal'},
+    {id:'local-codex-cli@work'}, {id:'local-grok-cli@bad@id'}, {id:'local-acp-other@work'},
+  ]} }})
+assert.equal(lookups,0)
+assert.deepEqual(service.remoteLabels,['check','routes','openCodeKeyStatus','setOpenCodeKey','clearOpenCodeKey'])
+assert.deepEqual(await service.routes(),['local-codex-cli@work','local-claude-code@personal'])
+assert.equal(lookups,1)
 assert.equal(contracts.length, 5)
 const invalid = [undefined, null, Infinity, -Infinity, NaN, -1, '1', false, {}, []]
 for (const x of invalid) assert.equal(display(x), '—')
@@ -284,7 +310,7 @@ const allowedQuotaRequest = [
   "    method:'POST',",
   "    credentials:'same-origin',",
   "    headers:{'content-type':'application/json'},",
-  "    body: JSON.stringify({endpoint:'local-agent-quotas', payload:{cachedOnly:true}}),",
+  "    body: JSON.stringify({endpoint:'local-agent-quotas', payload:{cachedOnly:true, routes}}),",
   "    ...(typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'",
   "      ? {signal:AbortSignal.timeout(8000)} : {}),",
   '  })',
@@ -296,6 +322,16 @@ const allowedStorage = [
 function checkBoundaries(code) {
   assert.equal(code.split(allowedQuotaRequest).length,2,'exactly one allowlisted cache request')
   code = code.replace(allowedQuotaRequest,'')
+  for (const method of ['check','routes','openCodeKeyStatus','clearOpenCodeKey']) {
+    const rpc = "rpc.call('/api', 'statusBarQuota/" + method + "', {args:{}})"
+    assert.equal(code.split(rpc).length,2,'exactly one allowlisted RPC per purpose: ' + method)
+    code = code.replace(rpc,'')
+  }
+  const setKeyRpc = "rpc.call('/api', 'statusBarQuota/setOpenCodeKey', {args:{value}})"
+  assert.equal(code.split(setKeyRpc).length,2,'exactly one allowlisted fixed-key write RPC')
+  code = code.replace(setKeyRpc,'')
+  assert.doesNotMatch(code,/\brpc\s*\.\s*call\b/)
+  assert.doesNotMatch(code,/\bremote\s*\.\s*credentials\b|['"]credentials\/|plugins\.bundle\.config|plugins\.item/)
   for (const allowed of allowedStorage) {
     assert.equal(code.split(allowed).length,2,'exactly one allowlisted preference operation')
     code = code.replace(allowed,'')
@@ -308,6 +344,7 @@ for (const allowed of allowedStorage) {
 }
 assert.throws(()=>checkBoundaries(body + "\nlocalStorage.setItem('unapproved','[]')"))
 assert.throws(()=>checkBoundaries(body + "\nwindow.localStorage.clear()"))
+assert.throws(()=>checkBoundaries(body + "\nctx.remote.credentials.set('OTHER','x')"))
 let moduleDef
 const forbidden = name => () => { throw new Error('Unexpected access: ' + name) }
 const sandbox = { window:{__ModuleLoader__:{load(def){ moduleDef = def }}}, queueMicrotask }
@@ -321,32 +358,45 @@ const styles = new Set()
 sandbox.document = {
   createElement(tag) {
     assert.equal(tag, 'style')
-    return { remove() { assert.ok(styles.delete(this)) } }
+    return { dataset:{}, remove() { assert.ok(styles.delete(this)) } }
   },
-  head:{ append(node) { assert.match(node.textContent, /data-dsbs-metrics/); styles.add(node) } },
+  head:{ append(node) { assert.match(node.textContent, /data-dsbs-(?:metrics|settings)/); styles.add(node) } },
 }
 runInNewContext(body, sandbox, {timeout:1000})
 assert.equal(moduleDef.id, 'dsbot-status-bar')
 const memo = render => ({ render })
 const plugin = moduleDef.factory(id => {
   assert.equal(id, 'react')
-  return {createElement:h, memo, useRef: () => ({current:null}), useState: init => [init(),forbidden('setState')], useLayoutEffect: fn => fn()}
+  return {createElement:h, memo, useRef: init => ({current:init}), useState: init => [typeof init === 'function' ? init() : init, forbidden('setState')], useEffect: () => {}, useLayoutEffect: fn => fn()}
 })
 
-const lower = 'conversation.composer.dock', dock = 'conversation.input.dock', left = 'conversation.input.left'
+const lower = 'conversation.composer.dock', dock = 'conversation.input.dock', left = 'conversation.input.left', settingsSlot = 'settings.section'
 const flush = () => Promise.resolve()
 function windowFixture() {
-  let entry, owner = {}, off, styleOff, registrations = 0, renders = 0, active
+  let entry, settingsEntry, settingsMeta, owner = {}, offDock, offSettings, styleOffs = [], registrations = 0, renders = 0, active
   const handlers = new Map(), reads = []
   const notify = key => handlers.get(key)?.()
   const snapshots = new Map([['A',fixed]])
   const slots = {
-    inject(key, fn) { assert.equal(key, lower); off = fn() },
+    inject(key, fn) {
+      if (key === lower) { offDock = fn(); return }
+      if (key === settingsSlot) { offSettings = fn(); return }
+      assert.fail('Unexpected slot inject: ' + key)
+    },
     entriesOfSlot(key) {
       return owner[key] ? [{module:owner[key],options:{id:key === left ? 'bot-plus' : 'bot-tail'}}] : []
     },
     subscribe(key, fn) { assert.ok(!handlers.has(key)); handlers.set(key, fn); return () => handlers.delete(key) },
     register(options, component) {
+      if (options.name === settingsSlot) {
+        assert.equal(options.id, 'dsbot-status-bar')
+        assert.equal(typeof options.label, 'function')
+        assert.equal(options.label(), '独立状态栏')
+        assert.equal(settingsEntry, undefined)
+        settingsMeta = options
+        settingsEntry = component
+        return () => { settingsEntry = undefined; settingsMeta = undefined }
+      }
       assert.deepEqual([options.name,options.id,options.order], [lower,'dsbot-status-bar.metrics',30])
       assert.equal(entry, undefined)
       registrations++
@@ -356,8 +406,8 @@ function windowFixture() {
     },
   }
   return {
-    enable: () => plugin.apply({ slots, effect(fn) { styleOff = fn() } }),
-    disable() { off(); styleOff() },
+    enable: () => { styleOffs = []; plugin.apply({ slots, effect(fn) { styleOffs.push(fn()) } }) },
+    disable() { offDock?.(); offSettings?.(); for (const off of styleOffs) off(); styleOffs = [] },
     mode(l, d) { owner = {[left]:l,[dock]:d}; notify(left); notify(dock) },
     render(sessionId) {
       const props = { sessionId, useProjection:key => { reads.push(key); return snapshots.get(sessionId)?.[key] } }
@@ -377,12 +427,15 @@ function windowFixture() {
     get listeners() { return handlers.size },
     get mounts() { return registrations },
     get visible() { return !!entry },
+    get settingsVisible() { return !!settingsEntry },
+    get settingsMeta() { return settingsMeta },
   }
 }
 const win = windowFixture()
 win.enable()
 await flush()
 assert.equal(win.visible, false)
+assert.equal(win.settingsVisible, true)
 win.mode('ds-bot','other')
 await flush()
 assert.equal(win.visible, false)
@@ -393,7 +446,7 @@ win.mode('ds-bot','ds-bot')
 await flush()
 assert.equal(win.visible, true)
 assert.equal(win.mounts, 1)
-assert.equal(styles.size, 1)
+assert.equal(styles.size, 2)
 assert.equal(win.render(undefined), null)
 assert.match(win.render('A'), /2 轮 3 步，均速 200 tok\/s，Token 150，命中 30%，上下文 40%/)
 assert.deepEqual(win.reads, ['sessionStats','tokenUsage','contextPressure','contextBreakdown'])
@@ -439,10 +492,12 @@ for (let i = 0; i < 10; i++) {
   await flush()
   assert.equal(win.listeners, 0)
   assert.equal(win.visible, false)
+  assert.equal(win.settingsVisible, false)
   assert.equal(styles.size, 0)
 }
 win.enable(); win.disable()
 await flush()
 assert.equal(win.visible, false)
+assert.equal(win.settingsVisible, false)
 assert.equal(win.listeners, 0)
-console.log('PASS built client: no prohibited APIs, mode/owner gates, A→B→A, fresh window/reload, retry/error data, 1000 unchanged projections => 0 extra display renders, 10 toggles => 0 listeners/styles')
+console.log('PASS built client: no prohibited APIs, settings.section cold-start gate, mode/owner gates, A→B→A, fresh window/reload, retry/error data, 1000 unchanged projections => 0 extra display renders, 10 toggles => 0 listeners/styles')

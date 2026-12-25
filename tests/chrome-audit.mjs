@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { quotaLogos } from '../src/quota.js'
+import { fixtureHost } from './rc5-host-fixture.mjs'
 
 const [, , chrome, destination = 'evidence/chrome-audit'] = process.argv
 assert.ok(chrome, 'Usage: node tests/chrome-audit.mjs <chrome executable> [evidence directory]')
@@ -540,6 +541,75 @@ try {
   await move(quota,true)
   quotaVerify((await panelAudit())?.text.includes('到 DS Bot 设置页刷新宿主缓存后再点读缓存'),'unavailable services name the host refresh path')
   await picture('quota-partial-wide.png')
+  await navigate('light',false,true,'self-check')
+  await move(quota,true)
+  quotaVerify(await evaluate('fixtureSelfCheckCalls()===0'),'opening panel does not start self-check')
+  const selfCheckButton = '[data-dsbs-self-check]'
+  await evaluate(`document.querySelector('${selfCheckButton}').click()`)
+  const selfCheckPanel = await panelAudit()
+  const accountNotice = 'DeepSeek 账号'
+  quotaVerify(['Codex：未知 · 缓存为空','OpenCode Go：未知 · 凭据未配置或官方端点未确认','DeepSeek：2.50 USD','Zen：未知 · 后端未连通']
+    .every(x => selfCheckPanel?.text.includes(x)) && !selfCheckPanel.text.includes('fixture-private') && !selfCheckPanel.text.includes(accountNotice),
+    'self-check presents only sanitized rows')
+  await key('Escape',27)
+  await move(quota,true)
+  await evaluate(`document.querySelector('${selfCheckButton}').click()`)
+  quotaVerify(await evaluate(`fixtureSelfCheckCalls()===1 && document.querySelector('${selfCheckButton}').disabled`),
+    'self-check remains one-shot when reopening the panel')
+  await picture('quota-self-check.png')
+  for (const [amounts, expected] of [
+    [{currency:'USD',balance:'2',availableBalance:'1.23456789',creditLimit:'3'},
+      'Zen：可用余额 1.23456789 USD / 账户余额 2 USD / 信用额度 3 USD'],
+    [{currency:'USD',balance:null,availableBalance:'0',creditLimit:'3'},
+      'Zen：可用余额 0 USD / 账户余额 未知 / 信用额度 3 USD'],
+  ]) {
+    await navigate('light',false,true,'self-check')
+    await evaluate('window.fixtureBackendRows = ' + JSON.stringify([{provider:'zen',status:'ok',amounts}]))
+    await move(quota,true)
+    await evaluate(`document.querySelector('${selfCheckButton}').click()`)
+    quotaVerify((await panelAudit())?.text.includes(expected),'Zen presents each labelled amount: ' + expected)
+  }
+  await navigate('light',false,true,'self-check')
+  await evaluate('window.fixtureBackendRows = ' + JSON.stringify([{provider:'go',status:'ok',windows:[
+    {window:'5h',remainingPercent:0,resetAt:'2026-12-25T00:00:00.000Z'},
+    {window:'weekly',remainingPercent:67},
+  ],access:{endsAt:'2027-01-01T00:00:00.000Z'}}]))
+  await move(quota,true)
+  await evaluate(`document.querySelector('${selfCheckButton}').click()`)
+  const goText = (await panelAudit())?.text ?? ''
+  quotaVerify(['5h 0%（重置 2026-12-25 00:00 UTC）','weekly 67%','monthly 未知','有效期 未知 至 2027-01-01 00:00 UTC']
+    .every(x => goText.includes(x)),'Go shows partial meters, reset time and validity after remaining counts')
+  const accountHost = fixtureHost()
+  accountHost.list.splice(0,accountHost.list.length,{provider:'deepseek-account',settingsNs:'models',settingsPath:['ds']})
+  const accountRows = await accountHost.check()
+  await navigate('light',false,true,'self-check')
+  await evaluate('window.fixtureBackendRows = ' + JSON.stringify(accountRows))
+  await move(quota,true)
+  await evaluate(`document.querySelector('${selfCheckButton}').click()`)
+  const accountPanel = await panelAudit()
+  quotaVerify(accountHost.calls.fetch.length === 0 && accountHost.calls.describe.every(ref => ref === 'DSBOT_OPENCODE_USAGE_KEY')
+    && accountHost.calls.resolve.length === 0 && accountPanel && !accountPanel.text.includes(accountNotice)
+    && !accountPanel.text.includes('2.50 USD'),'DeepSeek Account row stays hidden without credential or network calls')
+  await picture('quota-account-hidden.png')
+  for (const [host, expected] of [
+    [fixtureHost({missingService:'credentials'}), ['宿主凭据或配置服务不可用','宿主凭据或配置服务不可用']],
+    [fixtureHost({usage:{configured:false},
+      deepseek:{resolution:() => { throw Error('fixture-private') }}}),
+      ['凭据未配置或官方端点未确认','宿主凭据解析失败']],
+    [fixtureHost({usage:{resolution:() => ({value:''})},deepseek:{description:() => null}}),
+      ['宿主返回的凭据信息无效','宿主返回的凭据信息无效']],
+  ]) {
+    const rows = await host.check()
+    await navigate('light',false,true,'self-check')
+    await evaluate('window.fixtureBackendRows = ' + JSON.stringify(rows))
+    await move(quota,true)
+    await evaluate(`document.querySelector('${selfCheckButton}').click()`)
+    const panel = await panelAudit()
+    quotaVerify(host.calls.fetch.length === 0 &&
+      ['OpenCode Go','DeepSeek'].every((service,index) => panel?.text.includes(service + '：未知 · ' + expected[index]))
+      && !/fixture-private|UNKNOWN_FIXTURE|synthetic-fixture/.test(panel.text),
+      'credential failure reaches DOM without upstream request or private fields: ' + expected.join(' / '))
+  }
   await resize(400,720)
   await navigate('dark',false,true,'unavailable')
   quotaVerify(await evaluate(`document.querySelector('${quota}').innerText==='额度 —'`),'all-placeholder compact reading')

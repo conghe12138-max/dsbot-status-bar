@@ -86,37 +86,144 @@ export function normalizeQuota(response) {
     stale:services.some(x => x.stale)}
 }
 
-async function requestQuota() {
+const quotaRailRoutes = Object.freeze(quotaNames.map(([route]) => route))
+
+async function requestQuota(routes) {
   return fetch('api/bot', {
     method:'POST',
     credentials:'same-origin',
     headers:{'content-type':'application/json'},
-    body: JSON.stringify({endpoint:'local-agent-quotas', payload:{cachedOnly:true}}),
+    body: JSON.stringify({endpoint:'local-agent-quotas', payload:{cachedOnly:true, routes}}),
     ...(typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
       ? {signal:AbortSignal.timeout(8000)} : {}),
   })
 }
 
+const dsbsCodexRoute = 'local-codex-cli'
+async function readCodexCheck(route) {
+  const response = await requestQuota([route])
+  if (!response.ok) return {reason:[401,403].includes(response.status) ? 'permission-denied' : 'request-failed'}
+  const body = await response.json()
+  if (body?.ok !== true) return {reason:['forbidden','refused'].includes(body?.error?.code)
+    ? 'permission-denied' : 'request-failed'}
+  const codex = normalizeQuota(body).services.find(row => row.name === 'Codex')
+  return codex?.percent === undefined
+    ? {reason:body.value?.quotas?.[route] == null ? 'host-cache-miss' : 'host-quota-unavailable'}
+    : {status:codex.stale ? 'stale' : 'ok', percent:codex.percent}
+}
+
+const checkReasons = new Set([
+  'request-failed', 'permission-denied', 'host-cache-miss', 'host-quota-unavailable',
+  'missing-credential', 'invalid-response', 'timeout', 'backend-unavailable',
+  'service-unavailable', 'reference-unconfigured', 'resolve-failed', 'invalid-result', 'unsupported',
+])
+function safeCheckRow(provider,row) {
+  const percent = row?.percent
+  if ((row?.status === 'ok' || row?.status === 'stale') && provider === 'codex'
+      && Number.isFinite(percent) && percent >= 0 && percent <= 100) {
+    return {provider, status:row.status, percent}
+  }
+  if (row?.status === 'ok' && provider === 'go') {
+    const date = value => typeof value === 'string'
+      && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)
+      && Number.isFinite(Date.parse(value)) ? value : null
+    const windows = ['5h','weekly','monthly'].map(window => {
+      const meter = quotaList(row.windows).find(x => x?.window === window)
+      const remaining = meter?.remainingPercent
+      return {window,percent:Number.isInteger(remaining) && remaining >= 0 && remaining <= 100
+        ? remaining : null, resetAt:date(meter?.resetAt)}
+    })
+    const access = {startsAt:date(row.access?.startsAt),endsAt:date(row.access?.endsAt)}
+    if (windows.some(x => x.percent !== null || x.resetAt !== null) || access.startsAt || access.endsAt) {
+      return {provider,status:'ok',windows,access}
+    }
+    return {provider,status:'unknown',reason:'invalid-response'}
+  }
+  if (row?.status === 'ok' && provider === 'zen' && row.amounts?.currency === 'USD') {
+    const {balance = null, availableBalance = null, creditLimit = null} = row.amounts
+    const values = [balance, availableBalance, creditLimit]
+    if (values.some(value => value !== null) && values.every(value => value === null
+        || (typeof value === 'string' && /^-?\d{1,24}(?:\.\d{1,8})?$/.test(value)))) {
+      return {provider,status:'ok',amounts:{currency:'USD',balance,availableBalance,creditLimit}}
+    }
+    return {provider,status:'unknown',reason:'invalid-response'}
+  }
+  if (row?.status === 'ok' && provider === 'deepseek') {
+    const balances = ['CNY','USD'].flatMap(currency => {
+      const amount = quotaList(row.balances).find(x => x?.currency === currency)?.amount
+      return typeof amount === 'string' && /^-?\d{1,24}(?:\.\d{1,12})?$/.test(amount)
+        ? [{currency,amount}] : []
+    })
+    if (balances.length) return {provider,status:'ok',balances}
+  }
+  return {provider,status:'unknown',reason:checkReasons.has(row?.reason) ? row.reason : 'request-failed'}
+}
+
+export function createQuotaSelfCheck({readCodex = readCodexCheck, readBackend} = {}) {
+  let run
+  const listeners = new Set()
+  const check = () => run ??= Promise.all([
+    Promise.resolve().then(() => readCodex(dsbsCodexRoute)).catch(error => ({
+      reason:error?.name === 'TimeoutError' ? 'timeout' : 'request-failed',
+    })),
+    Promise.resolve().then(() => readBackend?.()).catch(() => null),
+  ]).then(([codex, backend]) => [
+    safeCheckRow('codex', codex),
+    ...['go','deepseek','zen'].map(provider => safeCheckRow(provider,
+      quotaList(backend).find(row => row?.provider === provider)
+        ?? {reason:'backend-unavailable'})),
+  ])
+  check.invalidate = () => {
+    run = undefined
+    for (const listener of listeners) listener()
+  }
+  check.onInvalidate = listener => {
+    listeners.add(listener)
+    return () => listeners.delete(listener)
+  }
+  return check
+}
+
 // One cache per plugin instance. No subscriptions, automatic retries or polling.
-export function createQuotaCache(request = requestQuota, now = Date.now) {
-  let pending, lastRead = -Infinity, data = emptyQuota
+export function createQuotaCache(request = requestQuota, now = Date.now, listConfiguredRoutes) {
+  let pending, lastRead = -Infinity, data = emptyQuota, epoch = 0
   return {
     get data() { return data },
+    invalidate() {
+      epoch++
+      lastRead = -Infinity
+      pending = undefined
+      data = emptyQuota
+    },
     read() {
       if (pending) return pending
       const time = now()
       if (time >= lastRead && time - lastRead < 60000) return Promise.resolve({status:'deduped',data})
       lastRead = time
-      pending = Promise.resolve().then(async () => {
+      const version = epoch
+      const task = Promise.resolve().then(async () => {
+        let next = emptyQuota
         try {
-          const response = await request()
-          data = response?.ok ? normalizeQuota(await response.json()) : emptyQuota
+          let discovered
+          if (listConfiguredRoutes) {
+            try { discovered = await listConfiguredRoutes() } catch { /* Keep only explicit defaults. */ }
+          }
+          const configured = quotaList(discovered).filter(route => {
+            if (typeof route !== 'string') return false
+            const at = route.indexOf('@')
+            return at > 0 && quotaRailRoutes.includes(route.slice(0,at))
+              && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(route.slice(at+1))
+          })
+          const response = await request([...new Set([...quotaRailRoutes,...configured])])
+          next = response?.ok ? normalizeQuota(await response.json()) : emptyQuota
         } catch {
-          data = emptyQuota
+          next = emptyQuota
         }
+        if (version === epoch) data = next
         return {status:data.count ? 'loaded' : 'empty',data}
-      }).finally(() => { pending = undefined })
-      return pending
+      }).finally(() => { if (pending === task) pending = undefined })
+      pending = task
+      return task
     },
   }
 }

@@ -1,9 +1,20 @@
 // Factory receives host React, projection contract and scoped CSS at build time.
-export function createPlugin({ createElement: h, memo, useRef, useState, useLayoutEffect }, summarize, renderBar, visibleSpeed, detailInputs, alignBar, mountDetails, css) {
+export function createPlugin({ createElement: h, memo, useRef, useState, useEffect, useLayoutEffect }, summarize, renderBar, visibleSpeed, detailInputs, alignBar, mountDetails, createSettingsSection, css, settingsCss) {
   const dock = 'conversation.composer.dock'
   const inputDock = 'conversation.input.dock'
   const left = 'conversation.input.left'
-  const quotaCache = createQuotaCache()
+  const settingsSlot = 'settings.section'
+  let checkQuota, listConfiguredRoutes
+  const quotaCache = createQuotaCache(undefined, Date.now, () => listConfiguredRoutes?.())
+  const knownSettingsReasons = new Set(['invalid-input','service-unavailable','credential-operation-failed','invalid-result'])
+
+  function sanitizeKeyResult(result) {
+    if (result?.ok === true && typeof result.value?.configured === 'boolean') {
+      return {ok:true, configured:result.value.configured}
+    }
+    const raw = result?.error?.code || result?.error?.message
+    return {ok:false, reason:knownSettingsReasons.has(raw) ? raw : 'credential-operation-failed'}
+  }
 
   const DisplayBar = memo(function DisplayBar({ sessionId, ...values }) {
     const ref = useRef(null)
@@ -24,7 +35,7 @@ export function createPlugin({ createElement: h, memo, useRef, useState, useLayo
         hidden = setQuotaVisibility(hidden,name,visible)
         saveQuotaHidden(hidden)
         setHiddenQuota(hidden)
-      })
+      }, checkQuota)
       detail.current = controller
       readQuota()
       return () => {
@@ -86,13 +97,59 @@ export function createPlugin({ createElement: h, memo, useRef, useState, useLayo
   }
 
   function apply(ctx) {
+    listConfiguredRoutes = async () => {
+      const rpc = ctx.connection?.rpc
+      if (!rpc) return []
+      const signal = AbortSignal.timeout(2500)
+      return Promise.race([
+        rpc.call('/api', 'statusBarQuota/routes', {args:{}}).then(result => result?.ok === true ? result.value : []),
+        new Promise(resolve => signal.addEventListener('abort', () => resolve([]), {once:true})),
+      ])
+    }
+    checkQuota ??= createQuotaSelfCheck({readBackend: () => {
+      const rpc = ctx.connection?.rpc
+      if (!rpc) return null
+      const signal = AbortSignal.timeout(15000)
+      return Promise.race([
+        rpc.call('/api', 'statusBarQuota/check', {args:{}}).then(result => result?.ok === true ? result.value : null),
+        new Promise(resolve => signal.addEventListener('abort', () => resolve(null), {once:true})),
+      ])
+    }})
+    const callFixedKey = run => {
+      const rpc = ctx.connection?.rpc
+      if (!rpc) return Promise.resolve({ok:false, reason:'rpc-unavailable'})
+      const signal = AbortSignal.timeout(8000)
+      return Promise.race([
+        Promise.resolve().then(() => run(rpc)).then(sanitizeKeyResult, () => ({ok:false, reason:'rpc-unavailable'})),
+        new Promise(resolve => signal.addEventListener('abort', () => resolve({ok:false, reason:'rpc-unavailable'}), {once:true})),
+      ])
+    }
+    const SettingsSection = createSettingsSection({ createElement: h, useState, useEffect, useRef }, {
+      readStatus: () => callFixedKey(rpc => rpc.call('/api', 'statusBarQuota/openCodeKeyStatus', {args:{}})),
+      saveKey: value => callFixedKey(rpc => rpc.call('/api', 'statusBarQuota/setOpenCodeKey', {args:{value}})),
+      clearKey: () => callFixedKey(rpc => rpc.call('/api', 'statusBarQuota/clearOpenCodeKey', {args:{}})),
+      onChanged: () => {
+        quotaCache.invalidate()
+        checkQuota?.invalidate?.()
+      },
+    })
     ctx.effect(() => {
       const style = document.createElement('style')
       style.textContent = css
       document.head.append(style)
       return () => style.remove()
     }, 'dsbot-status-bar:css')
+    ctx.effect(() => {
+      const style = document.createElement('style')
+      style.dataset.dsbsSettingsStyle = ''
+      style.textContent = settingsCss
+      document.head.append(style)
+      return () => style.remove()
+    }, 'dsbot-status-bar:settings-css')
     ctx.slots.inject(dock, () => watch(ctx.slots))
+    ctx.slots.inject(settingsSlot, () => ctx.slots.register({
+      name: settingsSlot, id: 'dsbot-status-bar', order: 90, label: () => '独立状态栏',
+    }, SettingsSection))
   }
-  return { inject: ['slots'], apply }
+  return { inject: ['slots', 'connection'], apply }
 }

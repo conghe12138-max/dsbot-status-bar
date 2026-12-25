@@ -1,0 +1,135 @@
+/* Scoped styles for the status bar settings section; isolated from [data-dsbs-metrics]. */
+[data-dsbs-settings] {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 640px;
+  color: var(--dsw-alias-label-primary, #1f2328);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+}
+[data-ds-dark-theme] [data-dsbs-settings],
+[data-dsbs-settings][data-ds-dark-theme] {
+  color: var(--dsw-alias-label-primary, #e6edf3);
+}
+[data-dsbs-settings] .dsbs-settings-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+[data-dsbs-settings] .dsbs-settings-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+}
+[data-dsbs-settings] .dsbs-settings-desc,
+[data-dsbs-settings] .dsbs-settings-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary, #656d76);
+}
+[data-ds-dark-theme] [data-dsbs-settings] .dsbs-settings-desc,
+[data-ds-dark-theme] [data-dsbs-settings] .dsbs-settings-hint,
+[data-dsbs-settings][data-ds-dark-theme] .dsbs-settings-desc,
+[data-dsbs-settings][data-ds-dark-theme] .dsbs-settings-hint {
+  color: var(--dsw-alias-label-tertiary, #9aa4b2);
+}
+[data-dsbs-settings] .dsbs-settings-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--dsw-radius-lg, 12px);
+  border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.24));
+  background: var(--dsw-alias-bg-secondary, rgba(128, 128, 128, 0.06));
+}
+[data-dsbs-settings] .dsbs-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+[data-dsbs-settings] .dsbs-settings-label {
+  font-weight: 600;
+  font-size: 13px;
+}
+[data-dsbs-settings] .dsbs-settings-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 18px;
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.14));
+  color: var(--dsw-alias-label-secondary, inherit);
+}
+[data-dsbs-settings] .dsbs-settings-badge[data-dsbs-key-state="configured"] {
+  background: rgba(34, 154, 91, 0.16);
+  color: #1a7f4b;
+}
+[data-ds-dark-theme] [data-dsbs-settings] .dsbs-settings-badge[data-dsbs-key-state="configured"],
+[data-dsbs-settings][data-ds-dark-theme] .dsbs-settings-badge[data-dsbs-key-state="configured"] {
+  background: rgba(63, 185, 118, 0.2);
+  color: #56d38a;
+}
+[data-dsbs-settings] .dsbs-settings-input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--dsw-radius-md, 8px);
+  border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.32));
+  background: var(--dsw-alias-bg-primary, transparent);
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+}
+[data-dsbs-settings] .dsbs-settings-input:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}
+[data-dsbs-settings] .dsbs-settings-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+[data-dsbs-settings] .dsbs-settings-btn {
+  appearance: none;
+  cursor: pointer;
+  padding: 6px 14px;
+  border-radius: var(--dsw-radius-md, 8px);
+  border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.32));
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+}
+[data-dsbs-settings] .dsbs-settings-btn-primary {
+  background: var(--dsw-alias-interactive-bg-primary, #1f6feb);
+  border-color: transparent;
+  color: #ffffff;
+}
+[data-dsbs-settings] .dsbs-settings-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+[data-dsbs-settings] .dsbs-settings-notice {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary, inherit);
+}
+[data-dsbs-settings] .dsbs-settings-notice[data-dsbs-tone="error"] {
+  color: #c93b3b;
+}
+[data-ds-dark-theme] [data-dsbs-settings] .dsbs-settings-notice[data-dsbs-tone="error"],
+[data-dsbs-settings][data-ds-dark-theme] .dsbs-settings-notice[data-dsbs-tone="error"] {
+  color: #ff7b72;
+}

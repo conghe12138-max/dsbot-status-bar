@@ -1,7 +1,8 @@
 {
   "name": "dsbot-status-bar",
-  "version": "0.2.0-rc.3",
-  "private": true,
+  "version": "0.2.0",
+  "publishConfig": { "access": "public" },
+  "repository": { "type": "git", "url": "git+https://github.com/conghe12138-max/dsbot-status-bar.git" },
   "type": "module",
   "main": "./lib/index.js",
   "exports": {
@@ -11,6 +12,7 @@
   },
   "files": [
     "lib",
+    "backend-ledger",
     "cordis.patch.yml",
     "README.md",
     "LICENSE"
@@ -22,13 +24,19 @@
     "client": {
       "platform": "web",
       "inject": [
-        "@deepseek-ai/dsh-client-ui-conversation"
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-settings"
       ]
     }
   },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-credentials": ">=0.1.2-alpha.3",
+    "@deepseek-ai/dsh-typert-protocol": ">=0.1.2-alpha.3"
+  },
   "scripts": {
     "build": "node build.mjs",
-    "test": "node build.mjs && node tests/check.mjs",
-    "build:check": "node scripts/build-check.mjs"
+    "test": "node build.mjs && node tests/check.mjs && node --test --test-timeout=8000 tests/ledger-integration.test.mjs",
+    "build:check": "node scripts/build-check.mjs",
+    "privacy:check": "node scripts/privacy-scan.mjs --repo"
   }
 }

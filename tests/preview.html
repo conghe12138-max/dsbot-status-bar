@@ -77,6 +77,13 @@ const main = document.querySelector('main')
 document.querySelector('#sidebar').onclick = () => main.toggleAttribute('data-sidebar')
 const before = query.get('layout') === 'before'
 const quotaMode = query.get('quota')
+let selfCheckCalls = 0
+const runSelfCheck = createQuotaSelfCheck({
+  readCodex:async () => { selfCheckCalls++; return {reason:'host-cache-miss'} },
+  readBackend:async () => window.fixtureBackendRows ?? [{provider:'go',status:'unknown',reason:'reference-unconfigured', raw:'fixture-private'},
+    {provider:'deepseek',status:'ok',balances:[{currency:'USD',amount:'2.50'}], raw:'fixture-private'}],
+})
+window.fixtureSelfCheckCalls = () => selfCheckCalls
 const quotaFixture = {ok:true,value:{quotas:{
   'local-codex-cli':{status:'ok',planType:'Plus',fetchedAt:1797984000000,groups:[{windows:[
     {window:'5 小时',remainingFraction:.62,resetAt:'2026-12-24T00:00:00Z'},
@@ -166,7 +173,7 @@ for (const [id, title] of [
         hiddenQuota = setQuotaVisibility(hiddenQuota,name,visible)
         saveQuotaHidden(hiddenQuota)
         updateQuotaFixture()
-      })
+      }, quotaMode === 'self-check' ? runSelfCheck : undefined)
       controller.update(model(data))
       if (quotaMode) readQuotaFixture()
     }

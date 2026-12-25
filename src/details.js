@@ -40,7 +40,7 @@ let dsbsPanelId = 0
 
 // All DOM reads and writes are scoped to this plugin and its composer anchor.
 // Shared by the host component and the offline visual fixture.
-export function mountDetails(root, readQuota, changeQuotaVisibility) {
+export function mountDetails(root, readQuota, changeQuotaVisibility, checkQuota) {
   const doc = root.ownerDocument, win = doc.defaultView
   const selector = '[data-dsbs-reading]'
   let values, panel, trigger, hint, hintAnchor, observer
@@ -53,6 +53,66 @@ export function mountDetails(root, readQuota, changeQuotaVisibility) {
   }
   const quotaTrigger = root.querySelector('button[data-dsbs-reading="quota"]')
   const quotaPanel = quotaTrigger && node('div')
+  const names = {codex:'Codex',go:'OpenCode Go',deepseek:'DeepSeek',zen:'Zen'}
+  const reasons = {
+    'host-cache-miss':'缓存为空', 'host-quota-unavailable':'没有可用缓存',
+    'missing-credential':'凭据引用未解析', 'permission-denied':'宿主拒绝访问',
+    'service-unavailable':'宿主凭据或配置服务不可用',
+    'reference-unconfigured':'凭据未配置或官方端点未确认',
+    'resolve-failed':'宿主凭据解析失败', 'invalid-result':'宿主返回的凭据信息无效',
+    'request-failed':'读取失败', 'invalid-response':'返回格式不符',
+    'timeout':'读取超时', 'backend-unavailable':'后端未连通', 'unsupported':'不支持（未发请求）',
+  }
+  let checkRun, checkRows
+  let renderCheck
+  const offCheckInvalidate = checkQuota?.onInvalidate?.(() => {
+    checkRun = undefined
+    checkRows = undefined
+    renderCheck?.()
+  })
+  function appendSelfCheck(footer) {
+    if (!checkQuota) return
+    const action = node('button','dsbs-pill','额度自检')
+    action.type = 'button'
+    action.dataset.dsbsSelfCheck = ''
+    const result = node('div','dsbs-quota-note')
+    result.setAttribute('role','status')
+    const render = () => {
+      action.disabled = !!checkRun
+      result.replaceChildren()
+      if (!checkRows) {
+        result.textContent = checkRun ? '正在自检…' : '手动运行一次；Go、Zen 和 DeepSeek 官方 API 仅在凭据条件满足时查询。'
+        return
+      }
+      for (const row of checkRows) {
+        if (!Object.hasOwn(names,row.provider)) continue
+        const value = row.status === 'unknown' ? '未知 · ' + reasons[row.reason]
+          : row.provider === 'zen' && row.amounts ? [
+            ['可用余额',row.amounts.availableBalance], ['账户余额',row.amounts.balance], ['信用额度',row.amounts.creditLimit],
+          ].map(([label,amount]) => label + ' ' + (amount === null ? '未知' : amount + ' USD')).join(' / ')
+          : row.balances ? row.balances.map(x => x.amount + ' ' + x.currency).join(' / ')
+          : row.windows ? row.windows.map(x => x.window + ' ' + (x.percent === null ? '未知' : x.percent + '%')
+            + (x.resetAt ? '（重置 ' + x.resetAt.slice(0,16).replace('T',' ') + ' UTC）' : '')).join(' / ')
+            + (row.access?.startsAt || row.access?.endsAt ? '；有效期 ' + [row.access.startsAt,row.access.endsAt]
+              .map(date => date ? date.slice(0,16).replace('T',' ') + ' UTC' : '未知').join(' 至 ') : '')
+          : row.percent + '%' + (row.status === 'stale' ? '（旧缓存）' : '')
+        result.append(node('div',null,names[row.provider] + '：' + value))
+      }
+    }
+    const show = () => { if (result.isConnected) { render(); place() } }
+    renderCheck = show
+    action.addEventListener('click', () => {
+      checkRun ??= Promise.resolve().then(checkQuota).then(rows => { checkRows = rows }, () => {
+        checkRows = ['codex','go','deepseek','zen'].map(provider => ({provider,status:'unknown',
+          reason:'request-failed'}))
+      })
+      render()
+      checkRun.then(show)
+    })
+    if (checkRun && !checkRows) checkRun.then(show)
+    render()
+    footer.append(action,result)
+  }
   const quotaTitle = '本机订阅额度'
   if (quotaPanel) {
     quotaPanel.id = id + '-quota'
@@ -241,6 +301,7 @@ export function mountDetails(root, readQuota, changeQuotaVisibility) {
       place()
     })
     footer.append(node('div','dsbs-quota-note','同步自 DS Bot 缓存（不额外发请求）'),refresh,feedback)
+    appendSelfCheck(footer)
     quotaPanel.append(heading,content,footer)
   }
   function activate(e) {
@@ -324,6 +385,8 @@ export function mountDetails(root, readQuota, changeQuotaVisibility) {
       panel.scrollTop = scroll
     },
     destroy() {
+      offCheckInvalidate?.()
+      renderCheck = undefined
       dismiss()
       dropHint()
       quotaPanel?.remove()
