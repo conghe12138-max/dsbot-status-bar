@@ -926,3 +926,99 @@ test('v0.2.1 local-agent-accounts boundRoutes discovers bound null-signIn agents
     globalThis.fetch = oldFetch
   }
 })
+
+test('v0.2.1 cold-start local-agents or local-agent-quotas failures reset lastRead even when backend returns cloud rows, while healthy path keeps 180s throttle', async () => {
+  const unconfiguredBackend = [
+    { provider: 'go', status: 'unknown', reason: 'reference-unconfigured' },
+    { provider: 'deepseek', status: 'unknown', reason: 'reference-unconfigured' },
+    { provider: 'deepseek-account', status: 'unknown', reason: 'account-unsupported' },
+    { provider: 'zen', status: 'unknown', reason: 'reference-unconfigured' },
+  ]
+  const configuredCloudBackend = [
+    { provider: 'go', status: 'ok', windows: [{ window: '5h', remainingPercent: 90, resetAt: '2026-12-25T13:00:00.000Z' }] },
+    { provider: 'deepseek', status: 'unknown', reason: 'reference-unconfigured' },
+    { provider: 'deepseek-account', status: 'unknown', reason: 'account-unsupported' },
+    { provider: 'zen', status: 'ok', amounts: { currency: 'USD', balance: '9.85', availableBalance: '9.85', creditLimit: null } },
+  ]
+
+  // Case 1: local-agents fails while backend returns 4-item unconfigured array -> must NOT lock 180s dedupe.
+  let clock1 = 1000, agentsAttempts1 = 0, failAgents1 = true
+  const cache1 = createQuotaCache(
+    async () => ({ ok: true, json: async () => ({ ok: true, value: { quotas: {
+      'local-codex-cli': { status: 'ok', groups: [{ windows: [{ window: '5h', remainingFraction: 0.8 }] }] },
+    } } }) }),
+    () => clock1,
+    undefined,
+    {
+      fetchLocalAgents: async () => {
+        agentsAttempts1++
+        if (failAgents1) throw new Error('local-agents-timeout')
+        return { ok: true, json: async () => ({ ok: true, value: {
+          available: true,
+          detected: [{ route: 'local-codex-cli', name: 'Codex', signedIn: true, supportsQuota: true }],
+          profiles: [], custom: [],
+        } }) }
+      },
+      fetchLocalAgentAccounts: async () => ({ ok: true, json: async () => ({ ok: true, value: { accounts: [] } }) }),
+      readBackend: async () => unconfiguredBackend,
+      readClaudeBilling: async () => ({ claudeViaOpenCode: false }),
+    },
+  )
+  assert.equal((await cache1.read()).status, 'empty')
+  assert.equal(agentsAttempts1, 1)
+  clock1 += 1000
+  failAgents1 = false
+  const recovered1 = await cache1.read()
+  assert.equal(recovered1.status, 'loaded')
+  assert.equal(agentsAttempts1, 2)
+  assert.deepEqual(recovered1.data.services.map(s => [s.id, s.percent]), [['Codex', 80]])
+  // Once healthy, 180s throttle applies normally.
+  clock1 += 60000
+  assert.equal((await cache1.read()).status, 'deduped')
+  assert.equal(agentsAttempts1, 2)
+
+  // Case 2: local-agents succeeds and cloud Go/Zen has count > 0, but local-agent-quotas times out ->
+  // preserves cloud Go/Zen display AND resets lastRead so next read retries immediately instead of locking Antigravity at — for 180s.
+  let clock2 = 1000, quotaAttempts2 = 0, failQuota2 = true
+  const cache2 = createQuotaCache(
+    async () => {
+      quotaAttempts2++
+      if (failQuota2) throw new Error('agy-cold-start-timeout')
+      return { ok: true, json: async () => ({ ok: true, value: { quotas: {
+        'local-antigravity': { status: 'ok', groups: [{ windows: [{ window: '5h', remainingFraction: 0.65 }] }] },
+      } } }) }
+    },
+    () => clock2,
+    undefined,
+    {
+      fetchLocalAgents: async () => ({ ok: true, json: async () => ({ ok: true, value: {
+        available: true,
+        detected: [{ route: 'local-antigravity', name: 'Antigravity', signedIn: true, supportsQuota: true }],
+        profiles: [], custom: [],
+      } }) }),
+      fetchLocalAgentAccounts: async () => ({ ok: true, json: async () => ({ ok: true, value: { accounts: [] } }) }),
+      readBackend: async () => configuredCloudBackend,
+      readClaudeBilling: async () => ({ claudeViaOpenCode: false }),
+    },
+  )
+  const partial2 = await cache2.read()
+  assert.equal(partial2.status, 'loaded')
+  assert.equal(partial2.data.count, 2)
+  assert.equal(partial2.data.services.find(s => s.id === 'OpenCode Go').percent, 90)
+  assert.equal(partial2.data.services.find(s => s.id === 'OpenCode Zen').railText, '$9.85')
+  assert.equal(partial2.data.services.find(s => s.id === 'Antigravity').percent, undefined)
+  assert.equal(quotaAttempts2, 1)
+
+  // Immediate retry within 2s is NOT deduped and recovers Antigravity.
+  clock2 += 2000
+  failQuota2 = false
+  const recovered2 = await cache2.read()
+  assert.equal(recovered2.status, 'loaded')
+  assert.equal(quotaAttempts2, 2)
+  assert.equal(recovered2.data.services.find(s => s.id === 'Antigravity').percent, 65)
+
+  // Now healthy: within 180s is deduped cleanly.
+  clock2 += 10000
+  assert.equal((await cache2.read()).status, 'deduped')
+  assert.equal(quotaAttempts2, 2)
+})
