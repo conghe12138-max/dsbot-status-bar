@@ -318,7 +318,17 @@ const allowedAgentsRequest = [
   "    headers:{'content-type':'application/json'},",
   "    body: JSON.stringify({endpoint:'local-agents', payload:{}}),",
   "    ...(typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'",
-  "      ? {signal:AbortSignal.timeout(8000)} : {}),",
+  "      ? {signal:AbortSignal.timeout(15000)} : {}),",
+  '  })',
+].join('\n')
+const allowedAccountsRequest = [
+  "  return fetch('api/bot', {",
+  "    method:'POST',",
+  "    credentials:'same-origin',",
+  "    headers:{'content-type':'application/json'},",
+  "    body: JSON.stringify({endpoint:'local-agent-accounts', payload:{}}),",
+  "    ...(typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'",
+  "      ? {signal:AbortSignal.timeout(15000)} : {}),",
   '  })',
 ].join('\n')
 const allowedQuotaRequest = [
@@ -326,9 +336,9 @@ const allowedQuotaRequest = [
   "    method:'POST',",
   "    credentials:'same-origin',",
   "    headers:{'content-type':'application/json'},",
-  "    body: JSON.stringify({endpoint:'local-agent-quotas', payload:{routes}}),",
+  "    body: JSON.stringify({endpoint:'local-agent-quotas', payload: refresh ? {routes, refresh:true} : {routes}}),",
   "    ...(typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'",
-  "      ? {signal:AbortSignal.timeout(12000)} : {}),",
+  "      ? {signal:AbortSignal.timeout(25000)} : {}),",
   '  })',
 ].join('\n')
 const allowedStorage = [
@@ -338,6 +348,8 @@ const allowedStorage = [
 function checkBoundaries(code) {
   assert.equal(code.split(allowedAgentsRequest).length,2,'exactly one allowlisted local-agents request')
   code = code.replace(allowedAgentsRequest,'')
+  assert.equal(code.split(allowedAccountsRequest).length,2,'exactly one allowlisted local-agent-accounts request')
+  code = code.replace(allowedAccountsRequest,'')
   assert.equal(code.split(allowedQuotaRequest).length,2,'exactly one allowlisted quota request')
   code = code.replace(allowedQuotaRequest,'')
   for (const method of ['check','refresh','routes','claudeBilling','openCodeKeyStatus','clearOpenCodeKey']) {

@@ -304,7 +304,20 @@ function normalizeCloudServices(backendRows, nowMs) {
   return { services, openCodeConfigured }
 }
 
-export function discoverLocalAgents(localAgentsEnvelope, { claudeViaOpenCode = false } = {}) {
+export function extractBoundRoutes(accountsEnvelope) {
+  const payload = accountsEnvelope?.ok === true ? accountsEnvelope.value : accountsEnvelope
+  const accounts = quotaList(payload?.accounts)
+  const bound = new Set()
+  for (const entry of accounts) {
+    const route = quotaText(entry?.route)
+    const bots = Number(entry?.refs?.bots ?? 0)
+    const classic = Number(entry?.refs?.classic ?? 0)
+    if (route && (bots > 0 || classic > 0)) bound.add(route)
+  }
+  return bound
+}
+
+export function discoverLocalAgents(localAgentsEnvelope, { claudeViaOpenCode = false, boundRoutes = new Set() } = {}) {
   const payload = localAgentsEnvelope?.ok === true ? localAgentsEnvelope.value : localAgentsEnvelope
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     return { quotaAgents: [], unsupportedAgents: [], claudeViaOpenCode: false }
@@ -322,10 +335,11 @@ export function discoverLocalAgents(localAgentsEnvelope, { claudeViaOpenCode = f
     const base = baseLocalRoute(route)
     if (base === 'local-claude-code') hasClaudeDetected = true
     const signedIn = entry?.signedIn
+    const bound = boundRoutes instanceof Set ? boundRoutes.has(route) : false
     const inUse = entry?.inUse === true || entry?.bound === true
-    const included = signedIn === true || inUse
+    const included = signedIn === true
+      || ((bound || inUse) && signedIn !== false)
       || (isCustom && entry?.available === true && signedIn !== false)
-      || (signedIn == null && entry?.signInCheckable === false && entry?.available === true && inUse)
     if (!included) return
     const name = displayNameForLocalRoute(route, entry?.displayName || entry?.name)
     if (entry?.supportsQuota === true) {
@@ -354,7 +368,7 @@ export function discoverLocalAgents(localAgentsEnvelope, { claudeViaOpenCode = f
 }
 
 export function normalizeQuota(response, options = {}) {
-  const { localAgents, backendRows, claudeViaOpenCode = false, now = Date.now } = options
+  const { localAgents, boundRoutes, backendRows, claudeViaOpenCode = false, now = Date.now } = options
   const hasDiscovery = localAgents !== undefined
   const quotas = response?.ok === true ? response.value?.quotas : null
   const quotaEntries = quotas && typeof quotas === 'object' && !Array.isArray(quotas) ? quotas : null
@@ -363,7 +377,7 @@ export function normalizeQuota(response, options = {}) {
   let unsupportedAgents = []
 
   if (hasDiscovery) {
-    const discovered = discoverLocalAgents(localAgents, { claudeViaOpenCode })
+    const discovered = discoverLocalAgents(localAgents, { claudeViaOpenCode, boundRoutes })
     const cloud = normalizeCloudServices(backendRows, now())
     unsupportedAgents = discovered.unsupportedAgents.filter(agent =>
       !(cloud.openCodeConfigured && agent.id === 'local-opencode'))
@@ -471,18 +485,29 @@ async function requestLocalAgents() {
     headers:{'content-type':'application/json'},
     body: JSON.stringify({endpoint:'local-agents', payload:{}}),
     ...(typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-      ? {signal:AbortSignal.timeout(8000)} : {}),
+      ? {signal:AbortSignal.timeout(15000)} : {}),
   })
 }
 
-async function requestQuota(routes) {
+async function requestLocalAgentAccounts() {
   return fetch('api/bot', {
     method:'POST',
     credentials:'same-origin',
     headers:{'content-type':'application/json'},
-    body: JSON.stringify({endpoint:'local-agent-quotas', payload:{routes}}),
+    body: JSON.stringify({endpoint:'local-agent-accounts', payload:{}}),
     ...(typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-      ? {signal:AbortSignal.timeout(12000)} : {}),
+      ? {signal:AbortSignal.timeout(15000)} : {}),
+  })
+}
+
+async function requestQuota(routes, { refresh = false } = {}) {
+  return fetch('api/bot', {
+    method:'POST',
+    credentials:'same-origin',
+    headers:{'content-type':'application/json'},
+    body: JSON.stringify({endpoint:'local-agent-quotas', payload: refresh ? {routes, refresh:true} : {routes}}),
+    ...(typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? {signal:AbortSignal.timeout(25000)} : {}),
   })
 }
 
@@ -576,6 +601,7 @@ export function createQuotaSelfCheck({readCodex = readCodexCheck, readBackend} =
 export function createQuotaCache(request = requestQuota, now = Date.now, listConfiguredRoutes, options = {}) {
   const {
     fetchLocalAgents = options.useDiscovery ? requestLocalAgents : undefined,
+    fetchLocalAgentAccounts = options.useDiscovery ? requestLocalAgentAccounts : undefined,
     readBackend,
     refreshBackend,
     readClaudeBilling,
@@ -607,33 +633,45 @@ export function createQuotaCache(request = requestQuota, now = Date.now, listCon
       const version = epoch
       const task = Promise.resolve().then(async () => {
         let next = emptyQuota
+        let failed = false
         try {
           if (fetchLocalAgents) {
-            const [agentsRes, backendRows, claudeInfo] = await Promise.all([
+            const [agentsRes, accountsRes, backendRows, claudeInfo] = await Promise.all([
               Promise.resolve().then(() => fetchLocalAgents()).then(r => r?.ok ? r.json() : null).catch(() => null),
+              Promise.resolve().then(() => fetchLocalAgentAccounts?.()).then(r => r?.ok ? r.json() : null).catch(() => null),
               Promise.resolve().then(() => (force && refreshBackend ? refreshBackend() : readBackend?.())).catch(() => null),
               Promise.resolve().then(() => readClaudeBilling?.()).catch(() => null),
             ])
+            const boundRoutes = extractBoundRoutes(accountsRes)
             const claudeViaOpenCode = claudeInfo?.claudeViaOpenCode === true
-            if (agentsRes?.ok === true) {
-              const discovered = discoverLocalAgents(agentsRes, { claudeViaOpenCode })
+            const agentsOk = agentsRes?.ok === true
+            const backendOk = Array.isArray(backendRows)
+            if (agentsOk) {
+              const discovered = discoverLocalAgents(agentsRes, { claudeViaOpenCode, boundRoutes })
               const routes = [...new Set(discovered.quotaAgents.flatMap(g => g.routes))]
               let quotaPayload = { ok: true, value: { quotas: {} } }
+              let quotaFailed = false
               if (routes.length > 0) {
                 try {
-                  const qr = await request(routes)
+                  const qr = await (force ? request(routes, { refresh: true }) : request(routes))
                   if (qr?.ok) quotaPayload = await qr.json()
-                } catch {}
+                  else quotaFailed = true
+                } catch {
+                  quotaFailed = true
+                }
               }
               next = normalizeQuota(quotaPayload, {
                 localAgents: agentsRes,
+                boundRoutes,
                 backendRows,
                 claudeViaOpenCode,
                 now,
               })
+              if (quotaFailed && next.count === 0) failed = true
             } else {
               // Fallback when local-agents endpoint is unavailable: keep cloud rows if configured.
               next = normalizeQuota(null, { backendRows, claudeViaOpenCode, now })
+              if (!backendOk) failed = true
             }
           } else {
             let discovered
@@ -646,8 +684,9 @@ export function createQuotaCache(request = requestQuota, now = Date.now, listCon
               return at > 0 && quotaRailRoutes.includes(route.slice(0,at))
                 && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(route.slice(at+1))
             })
+            const routes = [...new Set([...quotaRailRoutes,...configured])]
             const [response, backendRows, claudeInfo] = await Promise.all([
-              request([...new Set([...quotaRailRoutes,...configured])]),
+              force ? request(routes, { refresh: true }) : request(routes),
               Promise.resolve().then(() => (force && refreshBackend ? refreshBackend() : readBackend?.())).catch(() => null),
               Promise.resolve().then(() => readClaudeBilling?.()).catch(() => null),
             ])
@@ -657,11 +696,14 @@ export function createQuotaCache(request = requestQuota, now = Date.now, listCon
               claudeViaOpenCode: claudeInfo?.claudeViaOpenCode === true,
               now,
             })
+            if (!response?.ok && !Array.isArray(backendRows)) failed = true
           }
         } catch {
           next = emptyQuota
+          failed = true
         }
         if (version === epoch) {
+          if (failed) lastRead = -Infinity
           data = next
           notify()
         }

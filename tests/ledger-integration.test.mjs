@@ -823,3 +823,106 @@ test('v0.2.1 backend check respects 180s TTL and refresh bypasses settled cache 
   await expired
   assert.equal(calls, 0)
 })
+
+test('v0.2.1 local-agent-accounts boundRoutes discovers bound null-signIn agents, discards account metadata, forwards refresh on force only and never locks 180s empty cache on failure', async () => {
+  const { extractBoundRoutes } = await import('../src/quota.js')
+
+  // 1. extractBoundRoutes keeps ONLY route strings where refs.bots > 0 or refs.classic > 0, discarding accountLabel/configDir.
+  const bound = extractBoundRoutes({
+    ok: true,
+    value: {
+      accounts: [
+        { route: 'local-cursor-cli', refs: { bots: 2, classic: 0 }, accountLabel: 'private-user@example.com', configDir: '/private/path' },
+        { route: 'local-antigravity', refs: { bots: 0, classic: 1 }, accountLabel: 'private-ag@example.com' },
+        { route: 'local-grok-cli', refs: { bots: 1, classic: 0 }, accountLabel: 'grok-signed-out' },
+        { route: 'local-unused-cli', refs: { bots: 0, classic: 0 } },
+      ],
+    },
+  })
+  assert.deepEqual([...bound].sort(), ['local-antigravity', 'local-cursor-cli', 'local-grok-cli'])
+  assert.equal(extractBoundRoutes(null).size, 0)
+
+  // 2. Real fetch path verifies timeouts (15s/25s) and refresh:true ONLY when force:true.
+  const oldFetch = globalThis.fetch
+  const fetchLog = []
+  let failPhase = true, clock = 1000
+  try {
+    globalThis.fetch = async (url, options) => {
+      const body = JSON.parse(options.body)
+      fetchLog.push({ url, endpoint: body.endpoint, payload: body.payload })
+      if (failPhase) throw new Error('cold-start-timeout-fixture')
+      if (body.endpoint === 'local-agents') {
+        return { ok: true, json: async () => ({ ok: true, value: {
+          available: true,
+          detected: [
+            // signedIn === null (e.g. ACP engine without sign-in check) + bound via local-agent-accounts -> INCLUDED!
+            { route: 'local-antigravity', name: 'Antigravity', signedIn: null, supportsQuota: true },
+            { route: 'local-cursor-cli', name: 'Cursor', signedIn: null, supportsQuota: false },
+            // signedIn === false (explicitly signed out) -> EXCLUDED even if refs.bots > 0!
+            { route: 'local-grok-cli', name: 'Grok CLI', signedIn: false, supportsQuota: true },
+            // signedIn === null and NOT bound -> EXCLUDED!
+            { route: 'local-unused-cli', name: 'Unused CLI', signedIn: null, supportsQuota: false },
+          ],
+          profiles: [],
+          custom: [],
+        } }) }
+      }
+      if (body.endpoint === 'local-agent-accounts') {
+        return { ok: true, json: async () => ({ ok: true, value: {
+          accounts: [
+            { route: 'local-antigravity', refs: { bots: 1, classic: 0 }, accountLabel: 'secret-label-never-store', configDir: '/secret/dir' },
+            { route: 'local-cursor-cli', refs: { bots: 0, classic: 1 }, accountLabel: 'secret-cursor' },
+            { route: 'local-grok-cli', refs: { bots: 1, classic: 0 } },
+          ],
+        } }) }
+      }
+      if (body.endpoint === 'local-agent-quotas') {
+        return { ok: true, json: async () => ({ ok: true, value: { quotas: {
+          'local-antigravity': { status: 'ok', groups: [{ windows: [{ window: '5h', remainingFraction: 0.75 }] }] },
+        } } }) }
+      }
+      throw new Error('unexpected endpoint: ' + body.endpoint)
+    }
+
+    const cache = createQuotaCache(undefined, () => clock, undefined, {
+      useDiscovery: true,
+      readBackend: async () => { if (failPhase) throw new Error('backend-down'); return [] },
+      refreshBackend: async () => [],
+      readClaudeBilling: async () => ({ claudeViaOpenCode: false }),
+    })
+
+    // Failure on cold start must NOT lock 180s empty cache!
+    const failed = await cache.read()
+    assert.equal(failed.status, 'empty')
+    clock += 1000
+    failPhase = false
+
+    // Immediate retry within 1s succeeds (not deduped by 180s throttle!) and does NOT send refresh:true on auto read.
+    const autoRead = await cache.read()
+    assert.equal(autoRead.status, 'loaded')
+    assert.deepEqual(autoRead.data.services.map(s => [s.id, s.percent]), [['Antigravity', 75]])
+    assert.deepEqual(autoRead.data.unsupportedAgents.map(a => a.name), ['Cursor'])
+    assert.equal(JSON.stringify(autoRead.data).includes('secret-label'), false)
+    assert.equal(JSON.stringify(autoRead.data).includes('secret-cursor'), false)
+    assert.equal(JSON.stringify(autoRead.data).includes('Grok'), false)
+    assert.equal(JSON.stringify(autoRead.data).includes('Unused'), false)
+
+    const autoQuotaCall = fetchLog.filter(x => x.endpoint === 'local-agent-quotas').at(-1)
+    assert.deepEqual(autoQuotaCall.payload, { routes: ['local-antigravity'] })
+    assert.equal('refresh' in autoQuotaCall.payload, false)
+
+    // Within 180s, second auto read IS deduped (0 new fetches).
+    const beforeDedupe = fetchLog.length
+    clock += 5000
+    assert.equal((await cache.read()).status, 'deduped')
+    assert.equal(fetchLog.length, beforeDedupe)
+
+    // Manual refresh (force: true) bypasses 180s AND forwards refresh: true to local-agent-quotas!
+    const manualRead = await cache.read({ force: true })
+    assert.equal(manualRead.status, 'loaded')
+    const manualQuotaCall = fetchLog.filter(x => x.endpoint === 'local-agent-quotas').at(-1)
+    assert.deepEqual(manualQuotaCall.payload, { routes: ['local-antigravity'], refresh: true })
+  } finally {
+    globalThis.fetch = oldFetch
+  }
+})
