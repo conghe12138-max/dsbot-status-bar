@@ -540,31 +540,119 @@ try {
     marks[1][2]==='#D97757' && marks[2][0]==='Antigravity —' && marks[2][1],'inline PNGs and official Claude path with both unavailable states')
   await picture('quota-partial-wide.png')
 
-  // v0.2.1 unified auto-discovery mode: Codex + Antigravity + OpenCode Go + OpenCode Zen on rail,
+  // v0.2.2 unified auto-discovery mode: Codex + Antigravity + merged OpenCode (Go _ Zen with official logo) on rail,
   // Claude Code via OpenCode note in popover only, Gemini CLI collapsed, signed-out Grok & DeepSeek Account hidden, Beijing time (0 UTC).
   await navigate('light',false,true,'discovery')
+  const openCodeOfficialPath = 'M22 24H2V0h20zM17 4.8H7v14.4h10z'
   const discRail = await evaluate(`(() => {
-    const button=document.querySelector('${quota}')
+    const button=document.querySelector('${quota}'), rail=button.parentElement
+    const railRect=rail.getBoundingClientRect()
+    const ocGroup=button.querySelector('[data-dsbs-quota-group="opencode"]')
+    const ocSvg=ocGroup?.querySelector('svg.dsbs-quota-mark')
+    const sep=ocGroup?.querySelector('.dsbs-quota-oc-sep')
+    const sepRect=sep ? sep.getBoundingClientRect() : null
     return {
       text:button.innerText,
       initials:[...button.querySelectorAll('.dsbs-quota-initial')].map(x=>x.textContent),
       svgs:button.querySelectorAll('svg.dsbs-quota-mark').length,
+      svgHtml:button.innerHTML,
+      ocGroups:button.querySelectorAll('[data-dsbs-quota-group="opencode"]').length,
+      ocPath:ocSvg?.querySelector('path')?.getAttribute('d') ?? null,
+      ocFill:ocSvg?.querySelector('path')?.getAttribute('fill') ?? null,
+      ocRectFill:ocSvg?.querySelector('rect')?.getAttribute('fill') ?? null,
+      sepAriaHidden:sep?.getAttribute('aria-hidden') ?? null,
+      sepRect:sepRect ? { x:sepRect.x, y:sepRect.y, width:sepRect.width, height:sepRect.height, bottom:sepRect.bottom } : null,
+      railBottom:railRect.bottom,
+      ocItems:[...(ocGroup?.querySelectorAll('.dsbs-quota-oc-item') || [])].map(x=>x.textContent),
     }
   })()`)
   quotaVerify(['Codex 62%','Antigravity 42%','Go 95%','Zen $9.85'].every(x=>discRail.text.includes(x))
     && !discRail.text.includes('Claude') && !discRail.text.includes('Grok') && !discRail.text.includes('Gemini')
-    && discRail.initials.length === 0 && discRail.svgs === 2,'discovery rail shows Codex/Antigravity/Go/Zen with dedicated icons and zero GX')
+    && discRail.initials.length === 0 && discRail.svgs === 1 && discRail.ocGroups === 1
+    && discRail.ocPath === openCodeOfficialPath && discRail.ocFill === '#000000' && discRail.ocRectFill === '#fff'
+    && !discRail.svgHtml.includes('#10b981') && !discRail.svgHtml.includes('#6366f1')
+    && discRail.sepAriaHidden === 'true' && discRail.sepRect && discRail.sepRect.width >= 6 && discRail.sepRect.width <= 8
+    && discRail.sepRect.height >= 1 && discRail.sepRect.height <= 2.5 && discRail.sepRect.bottom <= discRail.railBottom + 0.5
+    && discRail.ocItems.join('|') === 'Go 95%|Zen $9.85',
+    'discovery rail merges OpenCode Go/Zen with 1 official logo and in-bounds low short horizontal separator')
   await move(quota,true)
   const discPanel = await panelAudit()
-  quotaVerify(['OpenCode Go','OpenCode Zen','可用余额','9.846937 USD','Claude Code','走 OpenCode 计费','北京时间','2027-01-01 08:00 北京时间','已识别本地 Agent']
+  quotaVerify(['OpenCode','OpenCode Go','OpenCode Zen','可用余额','9.846937 USD','Claude Code','走 OpenCode 计费','北京时间','2027-01-01 08:00 北京时间','已识别本地 Agent']
     .every(x=>discPanel?.text.includes(x)) && !discPanel.text.includes('UTC') && !discPanel.text.includes('Grok') && !discPanel.text.includes('DeepSeek 账号'),
     'discovery popover unifies Go/Zen/Claude-note/collapsed-unsupported with Beijing time and zero UTC')
+  const ocSectionAudit = await evaluate(`(() => {
+    const sec=document.querySelector('.dsbs-panel-quota .dsbs-quota-section-opencode')
+    const svg=sec?.querySelector('.dsbs-quota-oc-head svg.dsbs-quota-mark')
+    const rect=svg ? svg.getBoundingClientRect() : null
+    return {
+      exists:Boolean(sec),
+      headText:sec?.querySelector('.dsbs-quota-oc-head')?.textContent || '',
+      svgPath:svg?.querySelector('path')?.getAttribute('d') ?? null,
+      svgSize:rect ? [Math.round(rect.width), Math.round(rect.height)] : null,
+      subs:sec?.querySelectorAll('.dsbs-quota-oc-sub').length ?? 0,
+      choices:[...(sec?.querySelectorAll('input[data-quota-choice]') || [])].map(x=>[x.dataset.quotaChoice, x.checked]),
+    }
+  })()`)
+  quotaVerify(ocSectionAudit.exists && ocSectionAudit.headText.trim() === 'OpenCode'
+    && ocSectionAudit.svgPath === openCodeOfficialPath && ocSectionAudit.svgSize?.[0] === 12 && ocSectionAudit.svgSize?.[1] === 12
+    && ocSectionAudit.subs === 2
+    && ocSectionAudit.choices.length === 2 && ocSectionAudit.choices[0][0] === 'OpenCode Go' && ocSectionAudit.choices[1][0] === 'OpenCode Zen',
+    'popover merges OpenCode Go and Zen under 12px official logo with independent checkboxes')
   quotaVerify(await evaluate("document.querySelector('[data-dsbs-unsupported-agents]').open === false && document.querySelector('[data-dsbs-unsupported-agents]').textContent.includes('Gemini CLI')"),
     'unsupported CLI agents collapsed by default')
   await picture('quota-v021-discovery-light.png')
+
+  // Verify all 4 OpenCode visibility combinations via independent popover checkboxes and restore clean state.
+  const readOcRail = () => evaluate(`(() => {
+    const button=document.querySelector('${quota}')
+    const g=button.querySelector('[data-dsbs-quota-group="opencode"]')
+    return {
+      groups:button.querySelectorAll('[data-dsbs-quota-group="opencode"]').length,
+      svgs:button.querySelectorAll('svg.dsbs-quota-mark').length,
+      seps:button.querySelectorAll('.dsbs-quota-oc-sep').length,
+      items:[...(g?.querySelectorAll('.dsbs-quota-oc-item') || [])].map(x=>x.textContent),
+      narrow:button.querySelector('.dsbs-quota-narrow')?.textContent || '',
+    }
+  })()`)
+  await evaluate("document.querySelector('[data-quota-choice=\"OpenCode Zen\"]').click()")
+  const ocOnlyGo = await readOcRail()
+  quotaVerify(ocOnlyGo.groups === 1 && ocOnlyGo.svgs === 1 && ocOnlyGo.seps === 0 && ocOnlyGo.items.join('|') === 'Go 95%' && ocOnlyGo.narrow === '额度 · 3 ▾',
+    'hiding Zen leaves Go with official icon and zero dangling separator')
+  await evaluate("document.querySelector('[data-quota-choice=\"OpenCode Go\"]').click()")
+  const ocNone = await readOcRail()
+  quotaVerify(ocNone.groups === 0 && ocNone.svgs === 0 && ocNone.seps === 0 && ocNone.narrow === '额度 · 2 ▾',
+    'hiding both Go and Zen removes the OpenCode group container completely')
+  await evaluate("document.querySelector('[data-quota-choice=\"OpenCode Zen\"]').click()")
+  const ocOnlyZen = await readOcRail()
+  quotaVerify(ocOnlyZen.groups === 1 && ocOnlyZen.svgs === 1 && ocOnlyZen.seps === 0 && ocOnlyZen.items.join('|') === 'Zen $9.85' && ocOnlyZen.narrow === '额度 · 3 ▾',
+    'showing only Zen renders official icon with zero dangling separator')
+  await evaluate("document.querySelector('[data-quota-choice=\"OpenCode Go\"]').click()")
+  const ocRestored = await readOcRail()
+  quotaVerify(ocRestored.groups === 1 && ocRestored.svgs === 1 && ocRestored.seps === 1 && ocRestored.items.join('|') === 'Go 95%|Zen $9.85' && ocRestored.narrow === '额度 · 4 ▾',
+    'restoring Go brings back both items and separator cleanly')
+  quotaVerify(await evaluate('readQuotaHidden().length === 0'), 'checkbox round-trip restores empty hidden preference')
+
   await navigate('dark',false,true,'discovery')
   await move(quota,true)
   await picture('quota-v021-discovery-dark.png')
+
+  // v0.2.2 OpenCode rail screenshots across light/dark x 1440/1024/420/400/320 + 2x wide quota capsule close-ups.
+  for (const theme of ['light', 'dark']) {
+    for (const w of [1440, 1024, 420, 400, 320]) {
+      await resize(w, 720)
+      await navigate(theme, false, true, 'discovery')
+      await readAudit(true)
+      await picture('opencode-rail-' + theme + '-' + w + '.png')
+      if (w === 1440) {
+        const clip = await evaluate(`(() => {
+          const r = document.querySelector('${quota}').getBoundingClientRect()
+          return { x: Math.max(0, Math.floor(r.left - 16)), y: Math.max(0, Math.floor(r.top - 14)), width: Math.ceil(r.width + 32), height: Math.ceil(r.height + 28), scale: 2 }
+        })()`)
+        const shot = await cdp('Page.captureScreenshot', { format: 'png', clip })
+        writeFileSync(join(out, 'opencode-closeup-' + theme + '-2x.png'), Buffer.from(shot.data, 'base64'))
+      }
+    }
+  }
 
   await resize(400,720)
   await navigate('dark',false,true,'unavailable')
@@ -645,6 +733,95 @@ try {
   quotaVerify((await filterState()).rail==='额度 · 2 ▾' && !(await filterState()).stored.length,'blocked write keeps current view responsive without persistence')
   console.log('PASS quota: ' + quotaLayouts.length + ' layouts, ' + quotaAssertions + ' assertions')
 
+  // v0.2.2 settings update card light/dark audit & screenshot capture.
+  const settingsEvidence = []
+  let settingsAssertions = 0
+  const settingsVerify = (actual, message) => { assert.ok(actual, message); settingsAssertions++ }
+  const settingsStates = [
+    ['up-to-date', 'up-to-date'],
+    ['available', 'available'],
+    ['updating-percent', 'updating'],
+    ['updating-verifying', 'updating'],
+    ['succeeded-restart-on', 'succeeded'],
+    ['succeeded-restart-off', 'succeeded'],
+    ['failed-rollback', 'failed'],
+    ['rolled-back', 'rolled-back'],
+    ['degraded', 'degraded'],
+  ]
+  await resize(760, 680)
+  for (const theme of ['light', 'dark']) {
+    for (const [scenario, expectedState] of settingsStates) {
+      const url = pathToFileURL(resolve('dist/preview.html'))
+      url.searchParams.set('layout', 'settings')
+      url.searchParams.set('theme', theme)
+      url.searchParams.set('updateState', scenario)
+      const loaded = once('Page.loadEventFired', sessionId)
+      await Promise.all([loaded, cdp('Page.navigate', { url: url.href })])
+      await evaluate('window.fixtureSettingsReady')
+      const snap = await evaluate(`(() => {
+        const root = document.querySelector('[data-dsbs-settings]')
+        const card = root?.querySelector('[data-dsbs-update-card]')
+        const keyForm = root?.querySelector('form.dsbs-settings-card')
+        const notice = card?.querySelector('[data-dsbs-update-notice]')
+        const progress = card?.querySelector('[data-dsbs-progress-mode]')
+        return {
+          state: card?.dataset.dsbsUpdateState || null,
+          version: card?.querySelector('[data-dsbs-current-version]')?.textContent || '',
+          badge: card?.querySelector('[data-dsbs-update-badge]')?.textContent || '',
+          buttons: [...(card?.querySelectorAll('button') || [])].map(b => ({
+            text: b.textContent,
+            type: b.getAttribute('type'),
+            disabled: b.disabled,
+            restart: b.hasAttribute('data-dsbs-update-restart'),
+            rollback: b.hasAttribute('data-dsbs-update-rollback'),
+            start: b.hasAttribute('data-dsbs-update-start'),
+          })),
+          noticeTone: notice?.dataset.dsbsTone || null,
+          noticeText: notice?.textContent || '',
+          progressMode: progress?.dataset.dsbsProgressMode || null,
+          progressNow: progress?.getAttribute('aria-valuenow') || null,
+          hasKeyCard: Boolean(keyForm && keyForm.querySelector('#dsbs-opencode-key')),
+          keyState: keyForm?.querySelector('[data-dsbs-key-state]')?.dataset.dsbsKeyState || null,
+          overflow: document.documentElement.scrollWidth > innerWidth,
+        }
+      })()`)
+      const tag = theme + '/' + scenario
+      settingsVerify(snap.state === expectedState, tag + ' state=' + snap.state)
+      settingsVerify(snap.version === '当前版本 v0.2.3', tag + ' version=' + snap.version)
+      settingsVerify(snap.hasKeyCard && snap.keyState === 'configured', tag + ' key card coexists')
+      settingsVerify(!snap.overflow, tag + ' no horizontal overflow')
+      settingsVerify(snap.buttons.every(b => b.type === 'button'), tag + ' all update buttons type=button')
+      if (scenario === 'available') {
+        settingsVerify(snap.buttons.some(b => b.start && b.text === '一键更新'), tag + ' one-click update button')
+      }
+      if (scenario === 'updating-percent') {
+        settingsVerify(snap.progressMode === 'determinate' && snap.progressNow === '64', tag + ' determinate progress')
+      }
+      if (scenario === 'updating-verifying') {
+        settingsVerify(snap.progressMode === 'verifying', tag + ' verifying progress')
+      }
+      if (scenario === 'succeeded-restart-on') {
+        settingsVerify(snap.buttons.some(b => b.restart), tag + ' restart shown when supported=true')
+      }
+      if (scenario === 'succeeded-restart-off') {
+        settingsVerify(!snap.buttons.some(b => b.restart) && snap.noticeText.includes('请重启客户端或宿主服务后生效'), tag + ' restart hidden when supported=false')
+      }
+      if (scenario === 'failed-rollback') {
+        settingsVerify(snap.noticeTone === 'error' && snap.buttons.some(b => b.rollback) && !snap.noticeText.includes('synthetic fixture detail'), tag + ' failed rollback + sanitized message')
+      }
+      if (scenario === 'rolled-back') {
+        settingsVerify(snap.noticeTone === 'ok' && snap.buttons.some(b => b.restart), tag + ' rolled-back state')
+      }
+      if (scenario === 'degraded') {
+        settingsVerify(snap.buttons.length === 0 && snap.noticeTone === 'neutral' && snap.noticeText.includes('插件详情页或插件市场'), tag + ' quiet degraded fallback')
+      }
+      const file = 'settings-' + theme + '-' + scenario + '.png'
+      await picture(file)
+      settingsEvidence.push({ theme, scenario, screenshot: file, ...snap })
+    }
+  }
+  console.log('PASS settings: ' + settingsEvidence.length + ' screenshots, ' + settingsAssertions + ' assertions')
+
   const inlineMarks = new Set(Object.values(quotaLogos).filter(mark=>mark.kind==='image').map(mark=>mark.src))
   const remote = events.filter(e => e.method === 'Network.requestWillBeSent' &&
     !/^file:/.test(e.params.request.url) && !inlineMarks.has(e.params.request.url))
@@ -657,7 +834,7 @@ try {
     browser:browser.product, page:'dist/preview.html', before, cases, liveResize, sidebars,
     replacement:replacement.rows[0], fallback:fallback.result.value, restored:restored.rows[0],
     remoteRequests:remote.length, consoleProblems:problems.length, panels, interactionAssertions, icons, historicalComparison,
-    quotaLayouts, quotaAssertions, tallComposer, filterEvidence,
+    quotaLayouts, quotaAssertions, tallComposer, filterEvidence, settingsEvidence, settingsAssertions,
   },null,2) + '\n')
   console.log('PASS ' + browser.product + ': ' + cases.length + ' rail screenshots, ' + panels.length + ' panel layouts, ' + interactionAssertions + ' interaction assertions, ' + cases.reduce((n,x) => n+x.rows.length,0) + ' layouts, 36 live resize + 18 sidebar layouts, card replacement, theme fallback, 0 remote page requests, 0 console problems')
 } finally {

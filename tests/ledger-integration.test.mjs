@@ -1115,3 +1115,440 @@ test('v0.2.1 HTTP 200 ok:false local-agent-quotas envelope resets throttle in di
   assert.equal((await cache2.read()).status, 'deduped')
   assert.equal(quotaAttempts2, 2)
 })
+
+test('v0.2.2 update client validates endpoints, semver three-way verification, error mapping and restart gating', async () => {
+  const {
+    isValidMarketEndpoint,
+    normalizeCapabilities,
+    compareSemver,
+    verifyUpdatedVersion,
+    canShowRestartButton,
+    formatMarketError,
+    allowMarketForceUpdate,
+    describeMarketProgress,
+    createMarketUpdateClient,
+  } = await import('../src/update.js')
+
+  // Endpoint whitelist: strictly /dsh-market/api/v1/ same-origin relative path without traversal.
+  assert.equal(isValidMarketEndpoint('/dsh-market/api/v1/updates'), true)
+  assert.equal(isValidMarketEndpoint('/dsh-market/api/v1/operations'), true)
+  assert.equal(isValidMarketEndpoint('/dsh-market/update'), false)
+  assert.equal(isValidMarketEndpoint('/dsh-market/restart'), false)
+  assert.equal(isValidMarketEndpoint('/dsh-market/api/v1/../update'), false)
+  assert.equal(isValidMarketEndpoint('https://example.invalid/dsh-market/api/v1/updates'), false)
+  assert.equal(isValidMarketEndpoint(''), false)
+
+  // Capabilities normalization: accepts beta & stable, respects restart.supported regardless of runtime.
+  const baseCaps = {
+    schema: 'dsh-market/update-api/v1',
+    apiVersion: 1,
+    stability: 'beta',
+    runtime: 'web',
+    features: { check: true, update: true, progress: true, rollback: true, restart: true },
+    restart: { supported: false, managedBy: 'desktop-host' },
+    endpoints: {
+      updates: '/dsh-market/api/v1/updates',
+      operations: '/dsh-market/api/v1/operations',
+      rollback: '/dsh-market/api/v1/rollback',
+      restart: '/dsh-market/api/v1/restart',
+    },
+  }
+  const desktopCaps = normalizeCapabilities(baseCaps)
+  assert.equal(desktopCaps.ok, true)
+  assert.equal(desktopCaps.restartSupported, false)
+  assert.equal(desktopCaps.endpoints.restart, null)
+  assert.equal(canShowRestartButton(desktopCaps, 'succeeded', true, false), false)
+
+  const webCaps = normalizeCapabilities({ ...baseCaps, stability: 'stable', restart: { supported: true, managedBy: 'market' } })
+  assert.equal(webCaps.ok, true)
+  assert.equal(webCaps.restartSupported, true)
+  assert.equal(canShowRestartButton(webCaps, 'succeeded', true, false), true)
+  assert.equal(canShowRestartButton(webCaps, 'rolled-back', true, false), true)
+  assert.equal(canShowRestartButton(webCaps, 'succeeded', false, false), false)
+  assert.equal(canShowRestartButton(webCaps, 'failed', true, false), false)
+  assert.equal(canShowRestartButton(webCaps, 'succeeded', true, true), false)
+
+  // Bad schema / version / endpoints degrade cleanly.
+  assert.equal(normalizeCapabilities({ ...baseCaps, schema: 'wrong' }).ok, false)
+  assert.equal(normalizeCapabilities({ ...baseCaps, apiVersion: 2 }).ok, false)
+  assert.equal(normalizeCapabilities({ ...baseCaps, features: { check: false, update: true } }).ok, false)
+  assert.equal(normalizeCapabilities({ ...baseCaps, endpoints: { ...baseCaps.endpoints, updates: '/dsh-market/update' } }).ok, false)
+
+  // Semver comparison and 3-way verification.
+  assert.equal(compareSemver('0.2.2', '0.2.3'), -1)
+  assert.equal(compareSemver('0.2.3', '0.2.2'), 1)
+  assert.equal(compareSemver('0.2.2-beta.1', '0.2.2'), -1)
+  assert.equal(compareSemver('0.2.2', '0.2.2'), 0)
+  assert.deepEqual(verifyUpdatedVersion('0.2.2', '0.2.3', '0.2.3'), { ok: true, installedVersion: '0.2.3' })
+  assert.deepEqual(verifyUpdatedVersion('0.2.2', '0.2.3', '0.2.4'), { ok: true, installedVersion: '0.2.4' })
+  assert.deepEqual(verifyUpdatedVersion('0.2.2', '0.2.3', '0.2.1'), { ok: false, code: 'DOWNGRADE_DETECTED' })
+  assert.deepEqual(verifyUpdatedVersion('0.2.2', '0.2.3', '0.2.2'), { ok: false, code: 'RESOLVED_VERSION_MISMATCH' })
+  assert.deepEqual(verifyUpdatedVersion('0.2.2', '0.2.3', ''), { ok: false, code: 'VERSION_VERIFY_FAILED' })
+
+  // Error sanitization & force-update whitelist.
+  assert.equal(allowMarketForceUpdate('RELEASE_TOO_FRESH'), true)
+  assert.equal(allowMarketForceUpdate('VERSION_UNCHANGED'), true)
+  assert.equal(allowMarketForceUpdate('OPERATION_BUSY'), false)
+  assert.equal(formatMarketError('OPERATION_BUSY').includes('其他任务'), true)
+  assert.equal(formatMarketError('CUSTOM_CODE').includes('CUSTOM_CODE'), true)
+  assert.equal(formatMarketError('bad/stderr /secret/path').includes('secret'), false)
+
+  // Progress description covers queued/agents, determinate percent, null percent and verifying phase.
+  assert.match(describeMarketProgress({ state: 'queued', wait: { reason: 'agents', activeCount: 2 } }).label, /2 个活跃任务/)
+  assert.deepEqual(describeMarketProgress({ state: 'running', progress: { phase: 'verifying', percent: null } }),
+    { mode: 'verifying', percent: null, label: '正在校验已安装版本…' })
+  assert.deepEqual(describeMarketProgress({ state: 'running', progress: { phase: 'downloading', percent: 55.6 } }),
+    { mode: 'determinate', percent: 56, label: '正在下载更新… 56%' })
+  assert.deepEqual(describeMarketProgress({ state: 'running', progress: { phase: 'installing', percent: null } }),
+    { mode: 'indeterminate', percent: null, label: '正在安装更新…' })
+
+  // Client calls only capabilities.endpoints paths and respects poll timeout.
+  const called = []
+  let clock = 0
+  const timers = []
+  const client = createMarketUpdateClient({
+    now: () => clock,
+    pollIntervalMs: 1000,
+    pollTimeoutMs: 2500,
+    schedule: fn => { const id = timers.length + 1; timers.push({ id, fn, cleared: false }); return id },
+    cancelSchedule: id => { const t = timers.find(x => x.id === id); if (t) t.cleared = true },
+    fetchImpl: async (path, opts) => {
+      called.push([opts.method, path, opts.body])
+      if (path.startsWith('/dsh-market/api/v1/operations')) {
+        return { ok: true, status: 200, json: async () => ({
+          schema: 'dsh-market/update-api/v1',
+          operation: { operationId: 'op-1', state: 'running', progress: { phase: 'installing', percent: 40 } },
+        }) }
+      }
+      return { ok: false, status: 404, json: async () => ({ error: 'not found' }) }
+    },
+  })
+  const notManaged = await client.checkUpdate(webCaps)
+  assert.deepEqual(notManaged, { ok: false, degraded: true, reason: 'not-managed' })
+  assert.equal(called[0][1], '/dsh-market/api/v1/updates?name=dsbot-status-bar&force=1')
+
+  let timeoutErr = null, progressUpdates = 0
+  client.pollOperation(webCaps, 'op-1', {
+    onUpdate: () => { progressUpdates++ },
+    onError: err => { timeoutErr = err },
+  })
+  clock = 1000
+  await timers[0].fn()
+  assert.equal(progressUpdates, 1)
+  clock = 3000
+  await timers[1].fn()
+  assert.equal(timeoutErr.code, 'UPDATE_TIMEOUT')
+  assert.equal(timeoutErr.retryable, true)
+})
+
+test('v0.2.2 settings update card drives 8-state machine, 3-way verify, rollback, force-update, restart gating, quiet degrade and unmount cleanup', async () => {
+  const { createSettingsSection } = await import('../src/settings.js')
+
+  function mountSettings(updateClient, pluginVersion = '0.2.2') {
+    const states = [], refs = []
+    let effects = [], cleanups = [], stateIdx = 0, refIdx = 0
+    const mockReact = {
+      createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
+      useState: init => {
+        const i = stateIdx++
+        if (!(i in states)) states[i] = typeof init === 'function' ? init() : init
+        return [states[i], next => { states[i] = typeof next === 'function' ? next(states[i]) : next }]
+      },
+      useRef: init => {
+        const i = refIdx++
+        if (!(i in refs)) refs[i] = { current: init }
+        return refs[i]
+      },
+      useEffect: fn => { effects.push(fn) },
+    }
+    const Component = createSettingsSection(mockReact, {
+      pluginVersion,
+      updateClient,
+      readStatus: async () => ({ ok: true, configured: true }),
+      saveKey: async () => ({ ok: true, configured: true }),
+      clearKey: async () => ({ ok: true, configured: false }),
+    })
+    const render = () => { stateIdx = 0; refIdx = 0; effects = []; return Component() }
+    const find = (tree, pred) => {
+      if (!tree || typeof tree !== 'object') return null
+      if (pred(tree)) return tree
+      for (const child of tree.children ?? []) {
+        const hit = find(child, pred)
+        if (hit) return hit
+      }
+      return null
+    }
+    const findAll = (tree, pred, out = []) => {
+      if (!tree || typeof tree !== 'object') return out
+      if (pred(tree)) out.push(tree)
+      for (const child of tree.children ?? []) findAll(child, pred, out)
+      return out
+    }
+    let tree = render()
+    for (const fn of effects) { const c = fn(); if (typeof c === 'function') cleanups.push(c) }
+    const tick = async () => { await new Promise(r => setImmediate(r)); tree = render(); return tree }
+    const unmount = () => { for (const c of cleanups) c(); cleanups = [] }
+    return { get tree() { return tree }, render, find, findAll, tick, unmount }
+  }
+
+  const caps = restartSupported => ({
+    ok: true,
+    stability: 'beta',
+    features: { check: true, update: true, progress: true, rollback: true, restart: restartSupported },
+    restartSupported,
+    endpoints: {
+      updates: '/dsh-market/api/v1/updates',
+      operations: '/dsh-market/api/v1/operations',
+      rollback: '/dsh-market/api/v1/rollback',
+      restart: restartSupported ? '/dsh-market/api/v1/restart' : null,
+    },
+  })
+
+  // 1. Quiet degradation when dshmarket is unavailable: zero buttons, neutral tone, no error tone.
+  {
+    const h = mountSettings({ probeCapabilities: async () => ({ ok: false, reason: 'unavailable' }) })
+    await h.tick()
+    const card = h.find(h.tree, n => n.props?.['data-dsbs-update-card'] !== undefined)
+    assert.equal(card.props['data-dsbs-update-state'], 'degraded')
+    assert.equal(h.findAll(card, n => n.type === 'button').length, 0)
+    const notice = h.find(card, n => n.props?.['data-dsbs-update-notice'] !== undefined)
+    assert.equal(notice.props['data-dsbs-tone'], 'neutral')
+    assert.match(notice.children.join(''), /插件详情页或插件市场/)
+    assert.match(JSON.stringify(card), /当前版本 v0\.2\.2/)
+    // OpenCode Key card coexists cleanly.
+    assert.ok(h.find(h.tree, n => n.type === 'form'))
+    h.unmount()
+  }
+
+  // 2. Full happy path: idle -> available -> updating (percent -> verifying) -> succeeded -> restart (supported=true vs false).
+  for (const restartSupported of [true, false]) {
+    let pollHandlers = null, restartCalls = 0
+    const h = mountSettings({
+      probeCapabilities: async () => caps(restartSupported),
+      checkUpdate: async () => ({ ok: true, installedVersion: '0.2.2', latestVersion: '0.2.3', updateAvailable: true }),
+      startUpdate: async () => ({ ok: true, operation: {
+        operationId: 'op-happy', state: 'running', beforeVersion: '0.2.2',
+        progress: { phase: 'downloading', percent: 45 },
+      } }),
+      pollOperation: (_c, _id, handlers) => { pollHandlers = handlers; return () => {} },
+      restart: async () => { restartCalls++; return { ok: true } },
+    })
+    await h.tick()
+    const cardIdle = h.find(h.tree, n => n.props?.['data-dsbs-update-card'] !== undefined)
+    assert.equal(cardIdle.props['data-dsbs-update-state'], 'idle')
+    // All buttons inside update card must have type="button" (never submit).
+    for (const btn of h.findAll(cardIdle, n => n.type === 'button')) assert.equal(btn.props.type, 'button')
+
+    await h.find(h.tree, n => n.props?.['data-dsbs-update-check'] !== undefined).props.onClick()
+    await h.tick()
+    assert.equal(h.find(h.tree, n => n.props?.['data-dsbs-update-card'] !== undefined).props['data-dsbs-update-state'], 'available')
+    assert.equal(h.find(h.tree, n => n.props?.['data-dsbs-update-target'])?.props['data-dsbs-update-target'], '0.2.3')
+
+    await h.find(h.tree, n => n.props?.['data-dsbs-update-start'] !== undefined).props.onClick()
+    await h.tick()
+    let card = h.find(h.tree, n => n.props?.['data-dsbs-update-card'] !== undefined)
+    assert.equal(card.props['data-dsbs-update-state'], 'updating')
+    assert.equal(h.find(card, n => n.props?.['data-dsbs-progress-mode'])?.props['data-dsbs-progress-mode'], 'determinate')
+
+    pollHandlers.onUpdate({ operationId: 'op-happy', state: 'running', progress: { phase: 'verifying', percent: null } })
+    await h.tick()
+    card = h.find(h.tree, n => n.props?.['data-dsbs-update-card'] !== undefined)
+    assert.equal(h.find(card, n => n.props?.['data-dsbs-progress-mode'])?.props['data-dsbs-progress-mode'], 'verifying')
+
+    pollHandlers.onDone({
+      operationId: 'op-happy', state: 'succeeded', beforeVersion: '0.2.2', installedVersion: '0.2.3',
+      outcome: { restartRequired: true, refreshRequired: false, rollback: { available: true } },
+    })
+    await h.tick()
+    card = h.find(h.tree, n => n.props?.['data-dsbs-update-card'] !== undefined)
+    assert.equal(card.props['data-dsbs-update-state'], 'succeeded')
+    const restartBtn = h.find(card, n => n.props?.['data-dsbs-update-restart'] !== undefined)
+    assert.equal(Boolean(restartBtn), restartSupported)
+    if (restartSupported) {
+      await restartBtn.props.onClick()
+      await h.tick()
+      assert.equal(restartCalls, 1)
+      assert.equal(h.find(h.tree, n => n.props?.['data-dsbs-update-restart'] !== undefined).props.disabled, true)
+    } else {
+      const notice = h.find(card, n => n.props?.['data-dsbs-update-notice'] !== undefined)
+      assert.match(notice.children.join(''), /请重启客户端或宿主服务后生效/)
+    }
+    h.unmount()
+  }
+
+  // 3. 3-way version verification blocks misleading restart if installedVersion < targetVersion.
+  {
+    const h = mountSettings({
+      probeCapabilities: async () => caps(true),
+      checkUpdate: async () => ({ ok: true, installedVersion: '0.2.2', latestVersion: '0.2.3', updateAvailable: true }),
+      startUpdate: async () => ({ ok: true, operation: {
+        operationId: 'op-mismatch', state: 'succeeded', beforeVersion: '0.2.2', installedVersion: '0.2.2',
+        outcome: { restartRequired: true, refreshRequired: false, rollback: { available: true } },
+      } }),
+    })
+    await h.tick()
+    await h.find(h.tree, n => n.props?.['data-dsbs-update-check'] !== undefined).props.onClick()
+    await h.tick()
+    await h.find(h.tree, n => n.props?.['data-dsbs-update-start'] !== undefined).props.onClick()
+    await h.tick()
+    const card = h.find(h.tree, n => n.props?.['data-dsbs-update-card'] !== undefined)
+    assert.equal(card.props['data-dsbs-update-state'], 'failed')
+    assert.equal(h.find(card, n => n.props?.['data-dsbs-update-restart'] !== undefined), null)
+    assert.ok(h.find(card, n => n.props?.['data-dsbs-update-rollback'] !== undefined))
+    h.unmount()
+  }
+
+  // 4. Failed with RELEASE_TOO_FRESH shows force button, never renders raw failure.message, and rollback transitions to rolled-back.
+  {
+    const startCalls = []
+    let rollbackCalls = 0
+    const h = mountSettings({
+      probeCapabilities: async () => caps(true),
+      checkUpdate: async () => ({ ok: true, installedVersion: '0.2.2', latestVersion: '0.2.3', updateAvailable: true }),
+      startUpdate: async (_c, opts) => {
+        startCalls.push(opts.force)
+        return { ok: true, operation: {
+          operationId: 'op-fresh', state: 'failed', beforeVersion: '0.2.2',
+          failure: { code: 'RELEASE_TOO_FRESH', message: 'PRIVATE_STDERR_PATH_NEVER_SHOW', retryable: true },
+          outcome: { restartRequired: false, refreshRequired: false, rollback: { available: true } },
+        } }
+      },
+      rollback: async () => {
+        rollbackCalls++
+        return { ok: true, operation: {
+          operationId: 'op-fresh', state: 'rolled-back', beforeVersion: '0.2.2', installedVersion: '0.2.2',
+          outcome: { restartRequired: true, rollback: { available: false, state: 'succeeded' } },
+        } }
+      },
+    })
+    await h.tick()
+    await h.find(h.tree, n => n.props?.['data-dsbs-update-check'] !== undefined).props.onClick()
+    await h.tick()
+    await h.find(h.tree, n => n.props?.['data-dsbs-update-start'] !== undefined).props.onClick()
+    await h.tick()
+    let card = h.find(h.tree, n => n.props?.['data-dsbs-update-card'] !== undefined)
+    assert.equal(card.props['data-dsbs-update-state'], 'failed')
+    assert.equal(JSON.stringify(card).includes('PRIVATE_STDERR_PATH_NEVER_SHOW'), false)
+    const forceBtn = h.find(card, n => n.props?.['data-dsbs-update-force'] !== undefined)
+    assert.ok(forceBtn)
+    await forceBtn.props.onClick()
+    await h.tick()
+    assert.deepEqual(startCalls, [false, true])
+
+    await h.find(h.tree, n => n.props?.['data-dsbs-update-rollback'] !== undefined).props.onClick()
+    await h.tick()
+    assert.equal(rollbackCalls, 1)
+    card = h.find(h.tree, n => n.props?.['data-dsbs-update-card'] !== undefined)
+    assert.equal(card.props['data-dsbs-update-state'], 'rolled-back')
+    assert.ok(h.find(card, n => n.props?.['data-dsbs-update-restart'] !== undefined))
+    h.unmount()
+  }
+
+  // 5. Unmount immediately stops polling and aborts active signal.
+  {
+    let pollStopped = false, seenSignal = null
+    const h = mountSettings({
+      probeCapabilities: async () => caps(true),
+      checkUpdate: async () => ({ ok: true, installedVersion: '0.2.2', latestVersion: '0.2.3', updateAvailable: true }),
+      startUpdate: async (_c, opts) => {
+        seenSignal = opts.signal
+        return { ok: true, operation: { operationId: 'op-unmount', state: 'running', progress: { percent: 10 } } }
+      },
+      pollOperation: () => () => { pollStopped = true },
+    })
+    await h.tick()
+    await h.find(h.tree, n => n.props?.['data-dsbs-update-check'] !== undefined).props.onClick()
+    await h.tick()
+    await h.find(h.tree, n => n.props?.['data-dsbs-update-start'] !== undefined).props.onClick()
+    await h.tick()
+    assert.equal(pollStopped, false)
+    assert.equal(seenSignal.aborted, false)
+    h.unmount()
+    assert.equal(pollStopped, true)
+    assert.equal(seenSignal.aborted, true)
+  }
+})
+
+test('v0.2.2 OpenCode official logo merges Go and Zen with low short horizontal separator across all 4 visibility combinations', async () => {
+  const { quotaLogos, normalizeQuota } = await import('../src/quota.js')
+  const { renderBar, quotaMark } = await import('../src/view.js')
+
+  const officialPath = 'M22 24H2V0h20zM17 4.8H7v14.4h10z'
+  const logoDump = JSON.stringify(quotaLogos)
+  assert.equal(logoDump.includes('#10b981'), false)
+  assert.equal(logoDump.includes('#6366f1'), false)
+  assert.deepEqual(quotaLogos['OpenCode'], { kind: 'path', d: officialPath, hex: '000000', title: 'OpenCode' })
+  assert.equal(quotaLogos['OpenCode Go'], quotaLogos['OpenCode'])
+  assert.equal(quotaLogos['OpenCode Zen'], quotaLogos['OpenCode'])
+
+  const h = (type, props, ...children) => ({ type, props: props ?? {}, children })
+  const findAll = (tree, pred, out = []) => {
+    if (!tree || typeof tree !== 'object') return out
+    if (pred(tree)) out.push(tree)
+    for (const child of tree.children ?? []) findAll(child, pred, out)
+    return out
+  }
+
+  const ocMark = quotaMark(h, 'OpenCode')
+  assert.equal(ocMark.type, 'svg')
+  assert.equal(ocMark.props.viewBox, '0 0 64 64')
+  assert.equal(findAll(ocMark, n => n.type === 'rect')[0].props.fill, '#fff')
+  const ocPath = findAll(ocMark, n => n.type === 'path')[0]
+  assert.equal(ocPath.props.d, officialPath)
+  assert.equal(ocPath.props.fill, '#000000')
+
+  const quota = normalizeQuota(
+    { ok: true, value: { quotas: {
+      'local-codex-cli': { status: 'ok', groups: [{ windows: [{ window: '5h', remainingFraction: 0.62 }] }] },
+      'local-antigravity': { status: 'ok', groups: [{ windows: [{ window: '5h', remainingFraction: 0.42 }] }] },
+    } } },
+    {
+      localAgents: { ok: true, value: { available: true, detected: [
+        { route: 'local-codex-cli', name: 'Codex', signedIn: true, supportsQuota: true },
+        { route: 'local-antigravity', name: 'Antigravity', signedIn: true, supportsQuota: true },
+      ], profiles: [], custom: [] } },
+      backendRows: [
+        { provider: 'go', status: 'ok', windows: [{ window: 'weekly', remainingPercent: 95, resetAt: '2026-12-31T16:00:00.000Z' }] },
+        { provider: 'zen', status: 'ok', amounts: { currency: 'USD', balance: '9.846937', availableBalance: '9.846937', creditLimit: null } },
+      ],
+    },
+  )
+  assert.equal(quota.services.find(s => s.id === 'OpenCode Go').groupKey, 'OpenCode')
+  assert.equal(quota.services.find(s => s.id === 'OpenCode Zen').groupKey, 'OpenCode')
+
+  // 1. Both Go and Zen visible -> 1 group container, 1 official SVG, 1 separator, 2 items, narrow count = 4.
+  const bothTree = renderBar(h, { quota, hiddenQuota: [] })
+  const bothGroups = findAll(bothTree, n => n.props?.['data-dsbs-quota-group'] === 'opencode')
+  assert.equal(bothGroups.length, 1)
+  assert.equal(findAll(bothGroups[0], n => n.type === 'svg').length, 1)
+  assert.equal(findAll(bothGroups[0], n => n.type === 'path')[0].props.d, officialPath)
+  const bothSeps = findAll(bothGroups[0], n => n.props?.className === 'dsbs-quota-oc-sep')
+  assert.equal(bothSeps.length, 1)
+  assert.equal(bothSeps[0].props['aria-hidden'], 'true')
+  assert.deepEqual(findAll(bothGroups[0], n => n.props?.className === 'dsbs-quota-oc-item').map(n => n.children.join('')), ['Go 95%', 'Zen $9.85'])
+  assert.equal(findAll(bothTree, n => n.props?.className === 'dsbs-quota-narrow')[0].children.join(''), '额度 · 4 ▾')
+
+  // 2. Only Go visible -> 1 group container, 1 SVG, 0 separator, narrow count = 3.
+  const onlyGo = renderBar(h, { quota, hiddenQuota: ['OpenCode Zen'] })
+  const goGroups = findAll(onlyGo, n => n.props?.['data-dsbs-quota-group'] === 'opencode')
+  assert.equal(goGroups.length, 1)
+  assert.equal(findAll(goGroups[0], n => n.type === 'svg').length, 1)
+  assert.equal(findAll(goGroups[0], n => n.props?.className === 'dsbs-quota-oc-sep').length, 0)
+  assert.deepEqual(findAll(goGroups[0], n => n.props?.className === 'dsbs-quota-oc-item').map(n => n.children.join('')), ['Go 95%'])
+  assert.equal(findAll(onlyGo, n => n.props?.className === 'dsbs-quota-narrow')[0].children.join(''), '额度 · 3 ▾')
+
+  // 3. Only Zen visible -> 1 group container, 1 SVG, 0 separator, narrow count = 3.
+  const onlyZen = renderBar(h, { quota, hiddenQuota: ['OpenCode Go'] })
+  const zenGroups = findAll(onlyZen, n => n.props?.['data-dsbs-quota-group'] === 'opencode')
+  assert.equal(zenGroups.length, 1)
+  assert.equal(findAll(zenGroups[0], n => n.type === 'svg').length, 1)
+  assert.equal(findAll(zenGroups[0], n => n.props?.className === 'dsbs-quota-oc-sep').length, 0)
+  assert.deepEqual(findAll(zenGroups[0], n => n.props?.className === 'dsbs-quota-oc-item').map(n => n.children.join('')), ['Zen $9.85'])
+  assert.equal(findAll(onlyZen, n => n.props?.className === 'dsbs-quota-narrow')[0].children.join(''), '额度 · 3 ▾')
+
+  // 4. Both hidden -> 0 group containers, 0 separator, narrow count = 2.
+  const noneOc = renderBar(h, { quota, hiddenQuota: ['OpenCode Go', 'OpenCode Zen'] })
+  assert.equal(findAll(noneOc, n => n.props?.['data-dsbs-quota-group'] === 'opencode').length, 0)
+  assert.equal(findAll(noneOc, n => n.props?.className === 'dsbs-quota-oc-sep').length, 0)
+  assert.equal(findAll(noneOc, n => n.props?.className === 'dsbs-quota-narrow')[0].children.join(''), '额度 · 2 ▾')
+})

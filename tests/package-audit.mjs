@@ -105,7 +105,7 @@ try {
 
   const pkg = JSON.parse(readFileSync(join(installed,'package.json'),'utf8'))
   assert.equal(pkg.name,'dsbot-status-bar')
-  assert.equal(pkg.version,'0.2.1')
+  assert.equal(pkg.version,'0.2.3')
   assert.equal(pkg.dependencies,undefined)
   assert.equal(pkg.private,undefined)
   assert.deepEqual(pkg.publishConfig,{access:'public'})

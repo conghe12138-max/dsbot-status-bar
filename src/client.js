@@ -1,5 +1,5 @@
 // Factory receives host React, projection contract and scoped CSS at build time.
-export function createPlugin({ createElement: h, memo, useRef, useState, useEffect, useLayoutEffect }, summarize, renderBar, visibleSpeed, detailInputs, alignBar, mountDetails, createSettingsSection, css, settingsCss) {
+export function createPlugin({ createElement: h, memo, useRef, useState, useEffect, useLayoutEffect }, summarize, renderBar, visibleSpeed, detailInputs, alignBar, mountDetails, createSettingsSection, css, settingsCss, pluginVersion) {
   const dock = 'conversation.composer.dock'
   const inputDock = 'conversation.input.dock'
   const left = 'conversation.input.left'
@@ -150,6 +150,7 @@ export function createPlugin({ createElement: h, memo, useRef, useState, useEffe
       ])
     }
     const SettingsSection = createSettingsSection({ createElement: h, useState, useEffect, useRef }, {
+      pluginVersion,
       readStatus: () => callFixedKey(rpc => rpc.call('/api', 'statusBarQuota/openCodeKeyStatus', {args:{}})),
       saveKey: value => callFixedKey(rpc => rpc.call('/api', 'statusBarQuota/setOpenCodeKey', {args:{value}})),
       clearKey: () => callFixedKey(rpc => rpc.call('/api', 'statusBarQuota/clearOpenCodeKey', {args:{}})),

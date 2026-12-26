@@ -1,3 +1,10 @@
+const openCodeLogo = {
+  "kind": "path",
+  "d": "M22 24H2V0h20zM17 4.8H7v14.4h10z",
+  "hex": "000000",
+  "title": "OpenCode"
+}
+
 // DS Bot AGENT_LOGOS, verbatim marks for identification only. Vendor trademarks remain theirs.
 // The Claude vector is from Simple Icons 16.36.0 (CC0-1.0); see README.
 export const quotaLogos = {
@@ -17,20 +24,9 @@ export const quotaLogos = {
     "hex": "D97757",
     "title": "Claude"
   },
-  "OpenCode Go": {
-    "kind": "badge-svg",
-    "bg": "#10b981",
-    "fg": "#ffffff",
-    "d": "M9 3.5L4.5 9h3.2L7 12.5 11.5 7H8.3L9 3.5Z",
-    "title": "OpenCode Go"
-  },
-  "OpenCode Zen": {
-    "kind": "badge-svg",
-    "bg": "#6366f1",
-    "fg": "#ffffff",
-    "d": "M8 3.2a4.8 4.8 0 1 0 0 9.6 4.8 4.8 0 0 0 0-9.6Zm0 2.2a2.6 2.6 0 1 1 0 5.2 2.6 2.6 0 0 1 0-5.2Z",
-    "title": "OpenCode Zen"
-  },
+  "OpenCode": openCodeLogo,
+  "OpenCode Go": openCodeLogo,
+  "OpenCode Zen": openCodeLogo,
   "DeepSeek": {
     "kind": "badge-svg",
     "bg": "#2563eb",
@@ -204,7 +200,8 @@ function normalizeCloudServices(backendRows, nowMs) {
         id: 'OpenCode Go',
         name: 'Go',
         title: 'OpenCode Go',
-        logo: 'OpenCode Go',
+        groupKey: 'OpenCode',
+        logo: 'OpenCode',
         kind: 'percent',
         railEligible: true,
         percent: Number.isFinite(minPercent) ? minPercent : undefined,
@@ -221,7 +218,8 @@ function normalizeCloudServices(backendRows, nowMs) {
         id: 'OpenCode Go',
         name: 'Go',
         title: 'OpenCode Go',
-        logo: 'OpenCode Go',
+        groupKey: 'OpenCode',
+        logo: 'OpenCode',
         kind: 'percent',
         railEligible: true,
         percent: undefined,
@@ -241,7 +239,8 @@ function normalizeCloudServices(backendRows, nowMs) {
         id: 'OpenCode Zen',
         name: 'Zen',
         title: 'OpenCode Zen',
-        logo: 'OpenCode Zen',
+        groupKey: 'OpenCode',
+        logo: 'OpenCode',
         kind: 'balance',
         railEligible: true,
         railText: railText ?? undefined,
@@ -258,7 +257,8 @@ function normalizeCloudServices(backendRows, nowMs) {
         id: 'OpenCode Zen',
         name: 'Zen',
         title: 'OpenCode Zen',
-        logo: 'OpenCode Zen',
+        groupKey: 'OpenCode',
+        logo: 'OpenCode',
         kind: 'balance',
         railEligible: true,
         railText: undefined,

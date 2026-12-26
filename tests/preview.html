@@ -50,6 +50,7 @@ main[data-fixture-interaction] [data-fixture]:not([data-fixture="plain"]) { disp
 main[data-fixture-interaction] [data-fixture="plain"] { margin-top:auto; margin-bottom:12px }
 main[data-fixture-interaction] [data-composer-seat] { overflow:hidden }
 main[data-fixture-interaction] [data-composer-dock] { transform:translateZ(0) }
+main[data-fixture-settings] { max-width:720px; margin:0 auto; padding:24px 20px }
 body[data-ds-dark-theme] { --dsw-specific-menu:#262626; --dsw-alias-label-secondary:#eee }
 body:not([data-ds-dark-theme]) { --dsw-specific-menu:#fcfcfc; --dsw-alias-label-secondary:#333 }
 
@@ -59,11 +60,12 @@ body:not([data-ds-dark-theme]) { --dsw-specific-menu:#fcfcfc; --dsw-alias-label-
 <button type="button" id="sidebar">切换侧栏</button> 离线仿真 · 固定样本，非宿主数据</div>
 </main>
 <script>
+const pluginVersion = /* VERSION */
 /* SHARED */
 const h = (tag, attrs, ...children) => {
   const svg = ['svg','path','circle','rect'].includes(tag)
   const el = svg ? document.createElementNS('http://www.w3.org/2000/svg',tag) : document.createElement(tag)
-  for (const [k,v] of Object.entries(attrs)) {
+  for (const [k,v] of Object.entries(attrs || {})) {
     const svgAttrs = {vectorEffect:'vector-effect',strokeWidth:'stroke-width',strokeDasharray:'stroke-dasharray',strokeLinecap:'stroke-linecap',strokeLinejoin:'stroke-linejoin'}
     if (k !== 'key' && k !== 'ref') el.setAttribute(k === 'className' ? 'class' : svgAttrs[k] || k,v)
   }
@@ -75,6 +77,165 @@ document.body.toggleAttribute('data-ds-dark-theme', query.get('theme') === 'dark
 document.querySelector('#theme').onclick = () => document.body.toggleAttribute('data-ds-dark-theme')
 const main = document.querySelector('main')
 document.querySelector('#sidebar').onclick = () => main.toggleAttribute('data-sidebar')
+if (query.get('layout') === 'settings') {
+  main.setAttribute('data-fixture-settings', '')
+  const mountHost = document.createElement('div')
+  mountHost.dataset.fixtureSettingsMount = ''
+  main.append(mountHost)
+  const scenario = query.get('updateState') || 'idle'
+  const keyConfigured = query.get('keyState') !== 'unconfigured'
+  const restartSupported = scenario === 'succeeded-restart-off' ? false : true
+  const fixtureCaps = {
+    ok: true,
+    stability: 'beta',
+    features: { check: true, update: true, progress: true, rollback: true, restart: restartSupported },
+    restartSupported,
+    endpoints: {
+      updates: '/dsh-market/api/v1/updates',
+      operations: '/dsh-market/api/v1/operations',
+      rollback: '/dsh-market/api/v1/rollback',
+      restart: restartSupported ? '/dsh-market/api/v1/restart' : null,
+    },
+  }
+  const updateClient = {
+    async probeCapabilities() {
+      if (scenario === 'degraded') return { ok: false, reason: 'unavailable' }
+      return fixtureCaps
+    },
+    async checkUpdate() {
+      if (scenario === 'up-to-date') {
+        return { ok: true, installedVersion: pluginVersion, latestVersion: pluginVersion, updateAvailable: false }
+      }
+      return { ok: true, installedVersion: pluginVersion, latestVersion: '0.2.3', updateAvailable: true }
+    },
+    async startUpdate() {
+      if (scenario === 'updating-percent') {
+        return { ok: true, operation: { operationId: 'op-fixture-pct', state: 'running', beforeVersion: pluginVersion, progress: { phase: 'downloading', percent: 64 } } }
+      }
+      if (scenario === 'updating-verifying') {
+        return { ok: true, operation: { operationId: 'op-fixture-verify', state: 'running', beforeVersion: pluginVersion, progress: { phase: 'verifying', percent: null } } }
+      }
+      if (scenario === 'succeeded-restart-on' || scenario === 'succeeded-restart-off') {
+        return { ok: true, operation: {
+          operationId: 'op-fixture-ok',
+          state: 'succeeded',
+          beforeVersion: pluginVersion,
+          installedVersion: '0.2.3',
+          outcome: { restartRequired: true, refreshRequired: false, rollback: { available: true, state: 'available' } },
+        } }
+      }
+      if (scenario === 'failed-rollback' || scenario === 'rolled-back') {
+        return { ok: true, operation: {
+          operationId: 'op-fixture-fail',
+          state: 'failed',
+          beforeVersion: pluginVersion,
+          failure: { code: 'RESOLVED_VERSION_MISMATCH', message: 'synthetic fixture detail', retryable: true },
+          outcome: { restartRequired: false, refreshRequired: false, rollback: { available: true, state: 'available' } },
+        } }
+      }
+      return { ok: false, code: 'UPDATE_FAILED', retryable: true, rollbackAvailable: false, operationId: '' }
+    },
+    pollOperation() { return () => {} },
+    async rollback(_caps, operationId) {
+      return { ok: true, operation: {
+        operationId,
+        state: 'rolled-back',
+        beforeVersion: pluginVersion,
+        installedVersion: pluginVersion,
+        outcome: { restartRequired: true, refreshRequired: false, rollback: { available: false, state: 'succeeded' } },
+      } }
+    },
+    async restart() { return { ok: true } },
+  }
+
+  // Minimal deterministic React-compatible hook driver for offline settings screenshots.
+  const states = [], refs = []
+  let stateIdx = 0, refIdx = 0, effectsRan = false, scheduled = false
+  const renderNode = vnode => {
+    if (vnode == null || typeof vnode === 'boolean') return document.createTextNode('')
+    if (typeof vnode === 'string' || typeof vnode === 'number') return document.createTextNode(String(vnode))
+    const el = document.createElement(vnode.type)
+    for (const [k, v] of Object.entries(vnode.props || {})) {
+      if (v == null || v === false || k === 'key') continue
+      if (k === 'ref') { v.current = el; continue }
+      if (k === 'className') { el.className = v; continue }
+      if (k === 'htmlFor') { el.setAttribute('for', v); continue }
+      if (k === 'style' && typeof v === 'object') { Object.assign(el.style, v); continue }
+      if (k.startsWith('on') && typeof v === 'function') { el.addEventListener(k.slice(2).toLowerCase(), v); continue }
+      if (k === 'value') { el.value = v; continue }
+      if (k === 'disabled') { el.disabled = Boolean(v); continue }
+      el.setAttribute(k, v === true ? '' : String(v))
+    }
+    for (const child of vnode.children || []) {
+      if (Array.isArray(child)) for (const item of child) el.append(renderNode(item))
+      else el.append(renderNode(child))
+    }
+    return el
+  }
+  let Component
+  const flushRender = () => {
+    scheduled = false
+    stateIdx = 0
+    refIdx = 0
+    const pendingEffects = []
+    const tree = Component(pendingEffects)
+    mountHost.replaceChildren(renderNode(tree))
+    if (!effectsRan) {
+      effectsRan = true
+      for (const fn of pendingEffects) fn()
+    }
+  }
+  const scheduleRender = () => {
+    if (scheduled) return
+    scheduled = true
+    queueMicrotask(flushRender)
+  }
+  let currentEffects = []
+  const miniReact = {
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+    useState: init => {
+      const i = stateIdx++
+      if (!(i in states)) states[i] = typeof init === 'function' ? init() : init
+      return [states[i], next => {
+        states[i] = typeof next === 'function' ? next(states[i]) : next
+        scheduleRender()
+      }]
+    },
+    useRef: init => {
+      const i = refIdx++
+      if (!(i in refs)) refs[i] = { current: init }
+      return refs[i]
+    },
+    useEffect: fn => { currentEffects.push(fn) },
+  }
+  const Section = createSettingsSection(miniReact, {
+    pluginVersion,
+    updateClient,
+    readStatus: async () => ({ ok: true, configured: keyConfigured }),
+    saveKey: async () => ({ ok: true, configured: true }),
+    clearKey: async () => ({ ok: true, configured: false }),
+  })
+  Component = pendingEffects => { currentEffects = pendingEffects; return Section() }
+  flushRender()
+  const waitTick = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  window.fixtureSettingsReady = (async () => {
+    await waitTick()
+    if (['up-to-date','available','updating-percent','updating-verifying','succeeded-restart-on','succeeded-restart-off','failed-rollback','rolled-back'].includes(scenario)) {
+      mountHost.querySelector('[data-dsbs-update-check]')?.click()
+      await waitTick()
+    }
+    if (['updating-percent','updating-verifying','succeeded-restart-on','succeeded-restart-off','failed-rollback','rolled-back'].includes(scenario)) {
+      mountHost.querySelector('[data-dsbs-update-start]')?.click()
+      await waitTick()
+    }
+    if (scenario === 'rolled-back') {
+      mountHost.querySelector('[data-dsbs-update-rollback]')?.click()
+      await waitTick()
+    }
+    await waitTick()
+    return mountHost.querySelector('[data-dsbs-update-card]')?.dataset.dsbsUpdateState || ''
+  })()
+} else {
 const before = query.get('layout') === 'before'
 const quotaMode = query.get('quota')
 const quotaFixture = {ok:true,value:{quotas:{
@@ -222,6 +383,7 @@ for (const [id, title] of [
       }
     }
   }
+}
 }
 </script>
 </html>
