@@ -105,15 +105,37 @@ function quotaButton(h, data, hidden = []) {
     if (x.kind === 'balance') return x.name + (x.railText ? ' 余额 ' + x.railText : ' 暂无数据')
     return x.name + (x.percent === undefined ? ' 暂无数据' : ' 剩余 ' + quotaPercent(x.percent))
   }).join('，')
+  const wideItems = []
+  let openCodeRendered = false
+  for (const service of services) {
+    if (service.groupKey === 'OpenCode') {
+      if (openCodeRendered) continue
+      openCodeRendered = true
+      const openCodeItems = services.filter(item => item.groupKey === 'OpenCode')
+      const children = [quotaMark(h, 'OpenCode')]
+      openCodeItems.forEach((item, index) => {
+        if (index > 0) {
+          children.push(h('span', { key: 'sep-' + index, className: 'dsbs-quota-oc-sep', 'aria-hidden': 'true' }))
+        }
+        children.push(h('span', { key: item.id ?? item.name, className: 'dsbs-quota-oc-item' },
+          item.name + ' ' + quotaReadingText(item)))
+      })
+      wideItems.push(h('span', {
+        key: 'OpenCode',
+        className: 'dsbs-quota-service dsbs-quota-opencode',
+        'data-dsbs-quota-group': 'opencode',
+      }, ...children))
+      continue
+    }
+    wideItems.push(h('span', { key: service.id ?? service.name, className: 'dsbs-quota-service' },
+      quotaMark(h, service),
+      service.name + ' ' + quotaReadingText(service)))
+  }
   return h('button', {type:'button',className:'dsbs-pill dsbs-quota',
     'data-dsbs-reading':'quota','aria-haspopup':'dialog','aria-expanded':'false',
     'aria-label':label ? '本机订阅额度：' + label + (stale ? '，数据较旧' : '') :
       allHidden ? '本机订阅额度：状态栏已隐藏全部服务，可打开重新勾选' : '本机订阅额度：暂无数据'},
-  h('span',{className:'dsbs-quota-wide','aria-hidden':'true'}, ...(services.length
-    ? services.map(service => h('span',{key:service.id ?? service.name,className:'dsbs-quota-service'},
-      quotaMark(h,service),
-      service.name + ' ' + quotaReadingText(service)))
-    : [blank])),
+  h('span',{className:'dsbs-quota-wide','aria-hidden':'true'}, ...(wideItems.length ? wideItems : [blank])),
   h('span',{className:'dsbs-quota-narrow','aria-hidden':'true'},count ? '额度 · ' + count + ' ▾' : blank))
 }
 

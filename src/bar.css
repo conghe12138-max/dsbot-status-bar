@@ -134,3 +134,16 @@
 [data-dsbs-metrics] .dsbs-quota-more > summary { cursor: pointer; list-style-position: inside }
 [data-dsbs-metrics] .dsbs-quota-more-list { margin: 4px 0 0; padding-left: 16px }
 [data-dsbs-metrics] .dsbs-quota-footer button { font: inherit; color: inherit; border: 0; border-radius: 4px; padding: 1px 4px; background: transparent }
+[data-dsbs-quota] .dsbs-quota-opencode { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap }
+[data-dsbs-quota] .dsbs-quota-oc-item { display: inline-block }
+[data-dsbs-quota] .dsbs-quota-oc-sep {
+  display: inline-block; flex: none; width: 7px; height: 1.5px; border-radius: 1px;
+  background: var(--dsw-alias-label-secondary, currentColor); opacity: 0.68;
+  transform: translateY(4.5px); margin-inline: 1px;
+}
+[data-dsbs-metrics] .dsbs-quota-oc-head { justify-content: flex-start; margin-bottom: 4px }
+[data-dsbs-metrics] .dsbs-quota-oc-title { display: inline-flex; align-items: center; gap: 6px }
+[data-dsbs-metrics] .dsbs-quota-oc-head .dsbs-quota-mark { flex: none; width: 12px; height: 12px; border-radius: 3px }
+[data-dsbs-metrics] .dsbs-quota-oc-sub + .dsbs-quota-oc-sub {
+  margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--dsw-alias-separator-primary, #8883);
+}

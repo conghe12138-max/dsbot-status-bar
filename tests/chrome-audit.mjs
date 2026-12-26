@@ -540,31 +540,119 @@ try {
     marks[1][2]==='#D97757' && marks[2][0]==='Antigravity —' && marks[2][1],'inline PNGs and official Claude path with both unavailable states')
   await picture('quota-partial-wide.png')
 
-  // v0.2.1 unified auto-discovery mode: Codex + Antigravity + OpenCode Go + OpenCode Zen on rail,
+  // v0.2.2 unified auto-discovery mode: Codex + Antigravity + merged OpenCode (Go _ Zen with official logo) on rail,
   // Claude Code via OpenCode note in popover only, Gemini CLI collapsed, signed-out Grok & DeepSeek Account hidden, Beijing time (0 UTC).
   await navigate('light',false,true,'discovery')
+  const openCodeOfficialPath = 'M22 24H2V0h20zM17 4.8H7v14.4h10z'
   const discRail = await evaluate(`(() => {
-    const button=document.querySelector('${quota}')
+    const button=document.querySelector('${quota}'), rail=button.parentElement
+    const railRect=rail.getBoundingClientRect()
+    const ocGroup=button.querySelector('[data-dsbs-quota-group="opencode"]')
+    const ocSvg=ocGroup?.querySelector('svg.dsbs-quota-mark')
+    const sep=ocGroup?.querySelector('.dsbs-quota-oc-sep')
+    const sepRect=sep ? sep.getBoundingClientRect() : null
     return {
       text:button.innerText,
       initials:[...button.querySelectorAll('.dsbs-quota-initial')].map(x=>x.textContent),
       svgs:button.querySelectorAll('svg.dsbs-quota-mark').length,
+      svgHtml:button.innerHTML,
+      ocGroups:button.querySelectorAll('[data-dsbs-quota-group="opencode"]').length,
+      ocPath:ocSvg?.querySelector('path')?.getAttribute('d') ?? null,
+      ocFill:ocSvg?.querySelector('path')?.getAttribute('fill') ?? null,
+      ocRectFill:ocSvg?.querySelector('rect')?.getAttribute('fill') ?? null,
+      sepAriaHidden:sep?.getAttribute('aria-hidden') ?? null,
+      sepRect:sepRect ? { x:sepRect.x, y:sepRect.y, width:sepRect.width, height:sepRect.height, bottom:sepRect.bottom } : null,
+      railBottom:railRect.bottom,
+      ocItems:[...(ocGroup?.querySelectorAll('.dsbs-quota-oc-item') || [])].map(x=>x.textContent),
     }
   })()`)
   quotaVerify(['Codex 62%','Antigravity 42%','Go 95%','Zen $9.85'].every(x=>discRail.text.includes(x))
     && !discRail.text.includes('Claude') && !discRail.text.includes('Grok') && !discRail.text.includes('Gemini')
-    && discRail.initials.length === 0 && discRail.svgs === 2,'discovery rail shows Codex/Antigravity/Go/Zen with dedicated icons and zero GX')
+    && discRail.initials.length === 0 && discRail.svgs === 1 && discRail.ocGroups === 1
+    && discRail.ocPath === openCodeOfficialPath && discRail.ocFill === '#000000' && discRail.ocRectFill === '#fff'
+    && !discRail.svgHtml.includes('#10b981') && !discRail.svgHtml.includes('#6366f1')
+    && discRail.sepAriaHidden === 'true' && discRail.sepRect && discRail.sepRect.width >= 6 && discRail.sepRect.width <= 8
+    && discRail.sepRect.height >= 1 && discRail.sepRect.height <= 2.5 && discRail.sepRect.bottom <= discRail.railBottom + 0.5
+    && discRail.ocItems.join('|') === 'Go 95%|Zen $9.85',
+    'discovery rail merges OpenCode Go/Zen with 1 official logo and in-bounds low short horizontal separator')
   await move(quota,true)
   const discPanel = await panelAudit()
-  quotaVerify(['OpenCode Go','OpenCode Zen','可用余额','9.846937 USD','Claude Code','走 OpenCode 计费','北京时间','2027-01-01 08:00 北京时间','已识别本地 Agent']
+  quotaVerify(['OpenCode','OpenCode Go','OpenCode Zen','可用余额','9.846937 USD','Claude Code','走 OpenCode 计费','北京时间','2027-01-01 08:00 北京时间','已识别本地 Agent']
     .every(x=>discPanel?.text.includes(x)) && !discPanel.text.includes('UTC') && !discPanel.text.includes('Grok') && !discPanel.text.includes('DeepSeek 账号'),
     'discovery popover unifies Go/Zen/Claude-note/collapsed-unsupported with Beijing time and zero UTC')
+  const ocSectionAudit = await evaluate(`(() => {
+    const sec=document.querySelector('.dsbs-panel-quota .dsbs-quota-section-opencode')
+    const svg=sec?.querySelector('.dsbs-quota-oc-head svg.dsbs-quota-mark')
+    const rect=svg ? svg.getBoundingClientRect() : null
+    return {
+      exists:Boolean(sec),
+      headText:sec?.querySelector('.dsbs-quota-oc-head')?.textContent || '',
+      svgPath:svg?.querySelector('path')?.getAttribute('d') ?? null,
+      svgSize:rect ? [Math.round(rect.width), Math.round(rect.height)] : null,
+      subs:sec?.querySelectorAll('.dsbs-quota-oc-sub').length ?? 0,
+      choices:[...(sec?.querySelectorAll('input[data-quota-choice]') || [])].map(x=>[x.dataset.quotaChoice, x.checked]),
+    }
+  })()`)
+  quotaVerify(ocSectionAudit.exists && ocSectionAudit.headText.trim() === 'OpenCode'
+    && ocSectionAudit.svgPath === openCodeOfficialPath && ocSectionAudit.svgSize?.[0] === 12 && ocSectionAudit.svgSize?.[1] === 12
+    && ocSectionAudit.subs === 2
+    && ocSectionAudit.choices.length === 2 && ocSectionAudit.choices[0][0] === 'OpenCode Go' && ocSectionAudit.choices[1][0] === 'OpenCode Zen',
+    'popover merges OpenCode Go and Zen under 12px official logo with independent checkboxes')
   quotaVerify(await evaluate("document.querySelector('[data-dsbs-unsupported-agents]').open === false && document.querySelector('[data-dsbs-unsupported-agents]').textContent.includes('Gemini CLI')"),
     'unsupported CLI agents collapsed by default')
   await picture('quota-v021-discovery-light.png')
+
+  // Verify all 4 OpenCode visibility combinations via independent popover checkboxes and restore clean state.
+  const readOcRail = () => evaluate(`(() => {
+    const button=document.querySelector('${quota}')
+    const g=button.querySelector('[data-dsbs-quota-group="opencode"]')
+    return {
+      groups:button.querySelectorAll('[data-dsbs-quota-group="opencode"]').length,
+      svgs:button.querySelectorAll('svg.dsbs-quota-mark').length,
+      seps:button.querySelectorAll('.dsbs-quota-oc-sep').length,
+      items:[...(g?.querySelectorAll('.dsbs-quota-oc-item') || [])].map(x=>x.textContent),
+      narrow:button.querySelector('.dsbs-quota-narrow')?.textContent || '',
+    }
+  })()`)
+  await evaluate("document.querySelector('[data-quota-choice=\"OpenCode Zen\"]').click()")
+  const ocOnlyGo = await readOcRail()
+  quotaVerify(ocOnlyGo.groups === 1 && ocOnlyGo.svgs === 1 && ocOnlyGo.seps === 0 && ocOnlyGo.items.join('|') === 'Go 95%' && ocOnlyGo.narrow === '额度 · 3 ▾',
+    'hiding Zen leaves Go with official icon and zero dangling separator')
+  await evaluate("document.querySelector('[data-quota-choice=\"OpenCode Go\"]').click()")
+  const ocNone = await readOcRail()
+  quotaVerify(ocNone.groups === 0 && ocNone.svgs === 0 && ocNone.seps === 0 && ocNone.narrow === '额度 · 2 ▾',
+    'hiding both Go and Zen removes the OpenCode group container completely')
+  await evaluate("document.querySelector('[data-quota-choice=\"OpenCode Zen\"]').click()")
+  const ocOnlyZen = await readOcRail()
+  quotaVerify(ocOnlyZen.groups === 1 && ocOnlyZen.svgs === 1 && ocOnlyZen.seps === 0 && ocOnlyZen.items.join('|') === 'Zen $9.85' && ocOnlyZen.narrow === '额度 · 3 ▾',
+    'showing only Zen renders official icon with zero dangling separator')
+  await evaluate("document.querySelector('[data-quota-choice=\"OpenCode Go\"]').click()")
+  const ocRestored = await readOcRail()
+  quotaVerify(ocRestored.groups === 1 && ocRestored.svgs === 1 && ocRestored.seps === 1 && ocRestored.items.join('|') === 'Go 95%|Zen $9.85' && ocRestored.narrow === '额度 · 4 ▾',
+    'restoring Go brings back both items and separator cleanly')
+  quotaVerify(await evaluate('readQuotaHidden().length === 0'), 'checkbox round-trip restores empty hidden preference')
+
   await navigate('dark',false,true,'discovery')
   await move(quota,true)
   await picture('quota-v021-discovery-dark.png')
+
+  // v0.2.2 OpenCode rail screenshots across light/dark x 1440/1024/420/400/320 + 2x wide quota capsule close-ups.
+  for (const theme of ['light', 'dark']) {
+    for (const w of [1440, 1024, 420, 400, 320]) {
+      await resize(w, 720)
+      await navigate(theme, false, true, 'discovery')
+      await readAudit(true)
+      await picture('opencode-rail-' + theme + '-' + w + '.png')
+      if (w === 1440) {
+        const clip = await evaluate(`(() => {
+          const r = document.querySelector('${quota}').getBoundingClientRect()
+          return { x: Math.max(0, Math.floor(r.left - 16)), y: Math.max(0, Math.floor(r.top - 14)), width: Math.ceil(r.width + 32), height: Math.ceil(r.height + 28), scale: 2 }
+        })()`)
+        const shot = await cdp('Page.captureScreenshot', { format: 'png', clip })
+        writeFileSync(join(out, 'opencode-closeup-' + theme + '-2x.png'), Buffer.from(shot.data, 'base64'))
+      }
+    }
+  }
 
   await resize(400,720)
   await navigate('dark',false,true,'unavailable')

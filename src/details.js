@@ -1,5 +1,5 @@
 import { detailAvailable, detailHit, display, duration, validMetric } from './metrics.js'
-import { compact, grouped, visibleSpeed } from './view.js'
+import { compact, grouped, quotaMark, visibleSpeed } from './view.js'
 import { formatBeijingClock, formatBeijingTime, quotaPercent } from './quota.js'
 
 const dsbsTitles = {activity:'会话统计', usage:'Token 用量', context:'上下文已用'}
@@ -167,6 +167,80 @@ export function mountDetails(root, readQuota, changeQuotaVisibility) {
       target.append(list)
     }
   }
+  const svgTags = new Set(['svg', 'rect', 'path', 'circle'])
+  const domH = (tag, attrs, ...children) => {
+    const el = svgTags.has(tag) ? doc.createElementNS('http://www.w3.org/2000/svg', tag) : doc.createElement(tag)
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v == null || v === false || k === 'key') continue
+      el.setAttribute(k === 'className' ? 'class' : k, v === true ? '' : String(v))
+    }
+    for (const child of children) {
+      if (child != null && child !== false) el.append(child)
+    }
+    return el
+  }
+  function appendServiceBlock(container, service) {
+    const title = node('div','dsbs-detail-row')
+    const choiceId = service.id ?? service.name
+    const displayTitle = service.title ?? service.name
+    if (service.railEligible !== false) {
+      const label = node('label','dsbs-quota-choice')
+      const checkbox = node('input')
+      checkbox.type = 'checkbox'
+      checkbox.dataset.quotaChoice = choiceId
+      checkbox.checked = !values.hiddenQuota?.includes(choiceId)
+      checkbox.addEventListener('change',() => changeQuotaVisibility?.(choiceId,checkbox.checked))
+      label.append(checkbox,node('strong',null,displayTitle))
+      title.append(label)
+    } else {
+      title.append(node('strong',null,displayTitle))
+    }
+    if (service.planType) title.append(node('span',null,service.planType))
+    container.append(title)
+
+    if (service.kind === 'note') {
+      container.append(node('div','dsbs-quota-note',service.note ?? ''))
+    } else if (service.kind === 'balance') {
+      if (service.note) container.append(node('div','dsbs-quota-note',service.note))
+      for (const [label, reading] of service.balanceDetails ?? []) {
+        const row = node('div','dsbs-detail-row')
+        row.append(node('span',null,label),node('span',null,reading))
+        container.append(row)
+      }
+    } else {
+      if (service.note) {
+        container.append(node('div','dsbs-quota-note',service.note))
+      } else if (service.percent === undefined && !(service.groups?.length)) {
+        container.append(node('div','dsbs-quota-note','暂无可读数据 · —'))
+      }
+      for (const group of service.groups ?? []) {
+        const pool = node('div','dsbs-quota-group')
+        if (group.label) pool.append(node('h4','dsbs-quota-group-title',group.label))
+        if (group.description) pool.append(node('p','dsbs-quota-note dsbs-quota-group-description',group.description))
+        for (const w of group.windows) {
+          const row = node('div','dsbs-detail-row')
+          row.append(node('span',null,w.label),node('span',null,quotaPercent(w.percent)))
+          pool.append(row)
+          if (w.percent !== undefined) {
+            const progress = node('div','dsbs-progress')
+            progress.setAttribute('aria-hidden','true')
+            const segment = node('div','dsbs-segment')
+            segment.style.width = w.percent + '%'
+            progress.append(segment)
+            pool.append(progress)
+          }
+          pool.append(node('div','dsbs-quota-note','重置：' + formatBeijingTime(w.resetAt)))
+        }
+        container.append(pool)
+      }
+      if (service.access?.startsAt || service.access?.endsAt) {
+        const range = [service.access.startsAt, service.access.endsAt]
+          .map(ts => ts ? formatBeijingTime(ts, { withYear: true }) : '未知')
+          .join(' 至 ')
+        container.append(node('div','dsbs-quota-note','有效期：' + range))
+      }
+    }
+  }
   function paintQuota(data) {
     const heading = node('div','dsbs-heading')
     heading.append(node('strong',null,quotaTitle))
@@ -179,68 +253,29 @@ export function mountDetails(root, readQuota, changeQuotaVisibility) {
     } else if (checkable.length) {
       content.append(node('p','dsbs-quota-note','勾选要在底部状态栏显示的服务（这里只影响底栏）'))
     }
+    let openCodeRendered = false
     for (const service of data.services) {
+      if (service.groupKey === 'OpenCode') {
+        if (openCodeRendered) continue
+        openCodeRendered = true
+        const openCodeItems = data.services.filter(item => item.groupKey === 'OpenCode')
+        const section = node('section','dsbs-quota-section dsbs-quota-section-opencode')
+        section.dataset.dsbsQuotaGroup = 'opencode'
+        const head = node('div','dsbs-detail-row dsbs-quota-oc-head')
+        const titleWrap = node('span','dsbs-quota-oc-title')
+        titleWrap.append(quotaMark(domH, 'OpenCode'), node('strong', null, 'OpenCode'))
+        head.append(titleWrap)
+        section.append(head)
+        for (const item of openCodeItems) {
+          const sub = node('div','dsbs-quota-oc-sub')
+          appendServiceBlock(sub, item)
+          section.append(sub)
+        }
+        content.append(section)
+        continue
+      }
       const section = node('section','dsbs-quota-section')
-      const title = node('div','dsbs-detail-row')
-      const choiceId = service.id ?? service.name
-      const displayTitle = service.title ?? service.name
-      if (service.railEligible !== false) {
-        const label = node('label','dsbs-quota-choice')
-        const checkbox = node('input')
-        checkbox.type = 'checkbox'
-        checkbox.dataset.quotaChoice = choiceId
-        checkbox.checked = !values.hiddenQuota?.includes(choiceId)
-        checkbox.addEventListener('change',() => changeQuotaVisibility?.(choiceId,checkbox.checked))
-        label.append(checkbox,node('strong',null,displayTitle))
-        title.append(label)
-      } else {
-        title.append(node('strong',null,displayTitle))
-      }
-      if (service.planType) title.append(node('span',null,service.planType))
-      section.append(title)
-
-      if (service.kind === 'note') {
-        section.append(node('div','dsbs-quota-note',service.note ?? ''))
-      } else if (service.kind === 'balance') {
-        if (service.note) section.append(node('div','dsbs-quota-note',service.note))
-        for (const [label, reading] of service.balanceDetails ?? []) {
-          const row = node('div','dsbs-detail-row')
-          row.append(node('span',null,label),node('span',null,reading))
-          section.append(row)
-        }
-      } else {
-        if (service.note) {
-          section.append(node('div','dsbs-quota-note',service.note))
-        } else if (service.percent === undefined && !(service.groups?.length)) {
-          section.append(node('div','dsbs-quota-note','暂无可读数据 · —'))
-        }
-        for (const group of service.groups ?? []) {
-          const pool = node('div','dsbs-quota-group')
-          if (group.label) pool.append(node('h4','dsbs-quota-group-title',group.label))
-          if (group.description) pool.append(node('p','dsbs-quota-note dsbs-quota-group-description',group.description))
-          for (const w of group.windows) {
-            const row = node('div','dsbs-detail-row')
-            row.append(node('span',null,w.label),node('span',null,quotaPercent(w.percent)))
-            pool.append(row)
-            if (w.percent !== undefined) {
-              const progress = node('div','dsbs-progress')
-              progress.setAttribute('aria-hidden','true')
-              const segment = node('div','dsbs-segment')
-              segment.style.width = w.percent + '%'
-              progress.append(segment)
-              pool.append(progress)
-            }
-            pool.append(node('div','dsbs-quota-note','重置：' + formatBeijingTime(w.resetAt)))
-          }
-          section.append(pool)
-        }
-        if (service.access?.startsAt || service.access?.endsAt) {
-          const range = [service.access.startsAt, service.access.endsAt]
-            .map(ts => ts ? formatBeijingTime(ts, { withYear: true }) : '未知')
-            .join(' 至 ')
-          section.append(node('div','dsbs-quota-note','有效期：' + range))
-        }
-      }
+      appendServiceBlock(section, service)
       content.append(section)
     }
     const unsupported = data.unsupportedAgents ?? []

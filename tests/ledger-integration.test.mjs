@@ -1468,3 +1468,87 @@ test('v0.2.2 settings update card drives 8-state machine, 3-way verify, rollback
     assert.equal(seenSignal.aborted, true)
   }
 })
+
+test('v0.2.2 OpenCode official logo merges Go and Zen with low short horizontal separator across all 4 visibility combinations', async () => {
+  const { quotaLogos, normalizeQuota } = await import('../src/quota.js')
+  const { renderBar, quotaMark } = await import('../src/view.js')
+
+  const officialPath = 'M22 24H2V0h20zM17 4.8H7v14.4h10z'
+  const logoDump = JSON.stringify(quotaLogos)
+  assert.equal(logoDump.includes('#10b981'), false)
+  assert.equal(logoDump.includes('#6366f1'), false)
+  assert.deepEqual(quotaLogos['OpenCode'], { kind: 'path', d: officialPath, hex: '000000', title: 'OpenCode' })
+  assert.equal(quotaLogos['OpenCode Go'], quotaLogos['OpenCode'])
+  assert.equal(quotaLogos['OpenCode Zen'], quotaLogos['OpenCode'])
+
+  const h = (type, props, ...children) => ({ type, props: props ?? {}, children })
+  const findAll = (tree, pred, out = []) => {
+    if (!tree || typeof tree !== 'object') return out
+    if (pred(tree)) out.push(tree)
+    for (const child of tree.children ?? []) findAll(child, pred, out)
+    return out
+  }
+
+  const ocMark = quotaMark(h, 'OpenCode')
+  assert.equal(ocMark.type, 'svg')
+  assert.equal(ocMark.props.viewBox, '0 0 64 64')
+  assert.equal(findAll(ocMark, n => n.type === 'rect')[0].props.fill, '#fff')
+  const ocPath = findAll(ocMark, n => n.type === 'path')[0]
+  assert.equal(ocPath.props.d, officialPath)
+  assert.equal(ocPath.props.fill, '#000000')
+
+  const quota = normalizeQuota(
+    { ok: true, value: { quotas: {
+      'local-codex-cli': { status: 'ok', groups: [{ windows: [{ window: '5h', remainingFraction: 0.62 }] }] },
+      'local-antigravity': { status: 'ok', groups: [{ windows: [{ window: '5h', remainingFraction: 0.42 }] }] },
+    } } },
+    {
+      localAgents: { ok: true, value: { available: true, detected: [
+        { route: 'local-codex-cli', name: 'Codex', signedIn: true, supportsQuota: true },
+        { route: 'local-antigravity', name: 'Antigravity', signedIn: true, supportsQuota: true },
+      ], profiles: [], custom: [] } },
+      backendRows: [
+        { provider: 'go', status: 'ok', windows: [{ window: 'weekly', remainingPercent: 95, resetAt: '2026-12-31T16:00:00.000Z' }] },
+        { provider: 'zen', status: 'ok', amounts: { currency: 'USD', balance: '9.846937', availableBalance: '9.846937', creditLimit: null } },
+      ],
+    },
+  )
+  assert.equal(quota.services.find(s => s.id === 'OpenCode Go').groupKey, 'OpenCode')
+  assert.equal(quota.services.find(s => s.id === 'OpenCode Zen').groupKey, 'OpenCode')
+
+  // 1. Both Go and Zen visible -> 1 group container, 1 official SVG, 1 separator, 2 items, narrow count = 4.
+  const bothTree = renderBar(h, { quota, hiddenQuota: [] })
+  const bothGroups = findAll(bothTree, n => n.props?.['data-dsbs-quota-group'] === 'opencode')
+  assert.equal(bothGroups.length, 1)
+  assert.equal(findAll(bothGroups[0], n => n.type === 'svg').length, 1)
+  assert.equal(findAll(bothGroups[0], n => n.type === 'path')[0].props.d, officialPath)
+  const bothSeps = findAll(bothGroups[0], n => n.props?.className === 'dsbs-quota-oc-sep')
+  assert.equal(bothSeps.length, 1)
+  assert.equal(bothSeps[0].props['aria-hidden'], 'true')
+  assert.deepEqual(findAll(bothGroups[0], n => n.props?.className === 'dsbs-quota-oc-item').map(n => n.children.join('')), ['Go 95%', 'Zen $9.85'])
+  assert.equal(findAll(bothTree, n => n.props?.className === 'dsbs-quota-narrow')[0].children.join(''), '额度 · 4 ▾')
+
+  // 2. Only Go visible -> 1 group container, 1 SVG, 0 separator, narrow count = 3.
+  const onlyGo = renderBar(h, { quota, hiddenQuota: ['OpenCode Zen'] })
+  const goGroups = findAll(onlyGo, n => n.props?.['data-dsbs-quota-group'] === 'opencode')
+  assert.equal(goGroups.length, 1)
+  assert.equal(findAll(goGroups[0], n => n.type === 'svg').length, 1)
+  assert.equal(findAll(goGroups[0], n => n.props?.className === 'dsbs-quota-oc-sep').length, 0)
+  assert.deepEqual(findAll(goGroups[0], n => n.props?.className === 'dsbs-quota-oc-item').map(n => n.children.join('')), ['Go 95%'])
+  assert.equal(findAll(onlyGo, n => n.props?.className === 'dsbs-quota-narrow')[0].children.join(''), '额度 · 3 ▾')
+
+  // 3. Only Zen visible -> 1 group container, 1 SVG, 0 separator, narrow count = 3.
+  const onlyZen = renderBar(h, { quota, hiddenQuota: ['OpenCode Go'] })
+  const zenGroups = findAll(onlyZen, n => n.props?.['data-dsbs-quota-group'] === 'opencode')
+  assert.equal(zenGroups.length, 1)
+  assert.equal(findAll(zenGroups[0], n => n.type === 'svg').length, 1)
+  assert.equal(findAll(zenGroups[0], n => n.props?.className === 'dsbs-quota-oc-sep').length, 0)
+  assert.deepEqual(findAll(zenGroups[0], n => n.props?.className === 'dsbs-quota-oc-item').map(n => n.children.join('')), ['Zen $9.85'])
+  assert.equal(findAll(onlyZen, n => n.props?.className === 'dsbs-quota-narrow')[0].children.join(''), '额度 · 3 ▾')
+
+  // 4. Both hidden -> 0 group containers, 0 separator, narrow count = 2.
+  const noneOc = renderBar(h, { quota, hiddenQuota: ['OpenCode Go', 'OpenCode Zen'] })
+  assert.equal(findAll(noneOc, n => n.props?.['data-dsbs-quota-group'] === 'opencode').length, 0)
+  assert.equal(findAll(noneOc, n => n.props?.className === 'dsbs-quota-oc-sep').length, 0)
+  assert.equal(findAll(noneOc, n => n.props?.className === 'dsbs-quota-narrow')[0].children.join(''), '额度 · 2 ▾')
+})
