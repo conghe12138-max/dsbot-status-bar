@@ -787,7 +787,7 @@ try {
       })()`)
       const tag = theme + '/' + scenario
       settingsVerify(snap.state === expectedState, tag + ' state=' + snap.state)
-      settingsVerify(snap.version === '当前版本 v0.2.2', tag + ' version=' + snap.version)
+      settingsVerify(snap.version === '当前版本 v0.2.3', tag + ' version=' + snap.version)
       settingsVerify(snap.hasKeyCard && snap.keyState === 'configured', tag + ' key card coexists')
       settingsVerify(!snap.overflow, tag + ' no horizontal overflow')
       settingsVerify(snap.buttons.every(b => b.type === 'button'), tag + ' all update buttons type=button')

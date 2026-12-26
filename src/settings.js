@@ -30,7 +30,7 @@ function updateBadgeLabel(view) {
 
 export function createSettingsSection({ createElement: h, useState, useEffect, useRef }, api) {
   const initialVersion = typeof api.pluginVersion === 'string' && api.pluginVersion.trim()
-    ? api.pluginVersion.trim() : '0.2.2'
+    ? api.pluginVersion.trim() : '0.2.3'
 
   return function StatusBarSettings() {
     // Independent state for OpenCode Key card.

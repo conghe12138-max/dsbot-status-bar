@@ -1,4 +1,4 @@
-# DS Bot 独立状态栏 · 0.2.2
+# DS Bot 独立状态栏 · 0.2.3
 
 面向 DS Bot 0.4.13 的独立只读状态栏，位于胶囊输入框**正下方**。透明底、无边框、无阴影，居中并与输入框对齐。窄屏保留原五项核心指标，订阅额度折叠显示。
 
@@ -40,7 +40,7 @@ Codex 与 Antigravity 使用 DS Bot 内嵌的厂商图标，Claude 矢量来自 
 ## 安装、升级与回滚
 
 1. 若已启用原版 `@bananiceee/dsh-status-bar` 或旧桥接插件，请先禁用或卸载，避免重复显示。
-2. 可通过 DS Bot 插件管理器从 npm 安装或更新 `dsbot-status-bar`，也可下载同版 Release 压缩包 `dsbot-status-bar-0.2.2.tgz` 手动安装。
+2. 可通过 DS Bot 插件管理器从 npm 安装或更新 `dsbot-status-bar`，也可下载同版 Release 压缩包 `dsbot-status-bar-0.2.3.tgz` 手动安装。
 3. 进入 Bot 会话检查输入框正下方的状态栏（普通或纯净模式不显示），或直接打开「设置 → 独立状态栏」配置 OpenCode 只读 Key。
 
 - **升级**：在 DS Bot 插件管理器点击「更新」原地升级，或先禁用并卸载旧版再安装新版 `.tgz`。

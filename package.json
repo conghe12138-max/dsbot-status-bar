@@ -1,6 +1,6 @@
 {
   "name": "dsbot-status-bar",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "publishConfig": { "access": "public" },
   "repository": { "type": "git", "url": "git+https://github.com/conghe12138-max/dsbot-status-bar.git" },
   "type": "module",
