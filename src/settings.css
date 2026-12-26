@@ -58,6 +58,29 @@
   font-weight: 600;
   font-size: 13px;
 }
+[data-dsbs-settings] .dsbs-update-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+[data-dsbs-settings] .dsbs-update-version {
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-secondary, #4b5563);
+}
+[data-ds-dark-theme] [data-dsbs-settings] .dsbs-update-version,
+[data-dsbs-settings][data-ds-dark-theme] .dsbs-update-version {
+  color: var(--dsw-alias-label-secondary, #c9d1d9);
+}
+[data-dsbs-settings] .dsbs-update-summary {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary, inherit);
+}
 [data-dsbs-settings] .dsbs-settings-badge {
   display: inline-flex;
   align-items: center;
@@ -68,14 +91,98 @@
   background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.14));
   color: var(--dsw-alias-label-secondary, inherit);
 }
-[data-dsbs-settings] .dsbs-settings-badge[data-dsbs-key-state="configured"] {
+[data-dsbs-settings] .dsbs-settings-badge[data-dsbs-key-state="configured"],
+[data-dsbs-settings] .dsbs-settings-badge[data-dsbs-update-badge="up-to-date"],
+[data-dsbs-settings] .dsbs-settings-badge[data-dsbs-update-badge="succeeded"] {
   background: rgba(34, 154, 91, 0.16);
   color: #1a7f4b;
 }
 [data-ds-dark-theme] [data-dsbs-settings] .dsbs-settings-badge[data-dsbs-key-state="configured"],
-[data-dsbs-settings][data-ds-dark-theme] .dsbs-settings-badge[data-dsbs-key-state="configured"] {
+[data-dsbs-settings][data-ds-dark-theme] .dsbs-settings-badge[data-dsbs-key-state="configured"],
+[data-ds-dark-theme] [data-dsbs-settings] .dsbs-settings-badge[data-dsbs-update-badge="up-to-date"],
+[data-dsbs-settings][data-ds-dark-theme] .dsbs-settings-badge[data-dsbs-update-badge="up-to-date"],
+[data-ds-dark-theme] [data-dsbs-settings] .dsbs-settings-badge[data-dsbs-update-badge="succeeded"],
+[data-dsbs-settings][data-ds-dark-theme] .dsbs-settings-badge[data-dsbs-update-badge="succeeded"] {
   background: rgba(63, 185, 118, 0.2);
   color: #56d38a;
+}
+[data-dsbs-settings] .dsbs-settings-badge[data-dsbs-update-badge="available"],
+[data-dsbs-settings] .dsbs-settings-badge[data-dsbs-update-badge="updating"],
+[data-dsbs-settings] .dsbs-settings-badge[data-dsbs-update-badge="checking"] {
+  background: rgba(31, 111, 235, 0.14);
+  color: #1559c2;
+}
+[data-ds-dark-theme] [data-dsbs-settings] .dsbs-settings-badge[data-dsbs-update-badge="available"],
+[data-dsbs-settings][data-ds-dark-theme] .dsbs-settings-badge[data-dsbs-update-badge="available"],
+[data-ds-dark-theme] [data-dsbs-settings] .dsbs-settings-badge[data-dsbs-update-badge="updating"],
+[data-dsbs-settings][data-ds-dark-theme] .dsbs-settings-badge[data-dsbs-update-badge="updating"],
+[data-ds-dark-theme] [data-dsbs-settings] .dsbs-settings-badge[data-dsbs-update-badge="checking"],
+[data-dsbs-settings][data-ds-dark-theme] .dsbs-settings-badge[data-dsbs-update-badge="checking"] {
+  background: rgba(88, 166, 255, 0.2);
+  color: #79c0ff;
+}
+[data-dsbs-settings] .dsbs-settings-badge[data-dsbs-update-badge="rolled-back"] {
+  background: rgba(191, 135, 0, 0.16);
+  color: #8c5a00;
+}
+[data-ds-dark-theme] [data-dsbs-settings] .dsbs-settings-badge[data-dsbs-update-badge="rolled-back"],
+[data-dsbs-settings][data-ds-dark-theme] .dsbs-settings-badge[data-dsbs-update-badge="rolled-back"] {
+  background: rgba(210, 153, 34, 0.22);
+  color: #e3b341;
+}
+[data-dsbs-settings] .dsbs-settings-badge[data-dsbs-update-badge="failed"] {
+  background: rgba(201, 59, 59, 0.14);
+  color: #b42318;
+}
+[data-ds-dark-theme] [data-dsbs-settings] .dsbs-settings-badge[data-dsbs-update-badge="failed"],
+[data-dsbs-settings][data-ds-dark-theme] .dsbs-settings-badge[data-dsbs-update-badge="failed"] {
+  background: rgba(255, 123, 114, 0.2);
+  color: #ff7b72;
+}
+[data-dsbs-settings] .dsbs-update-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+[data-dsbs-settings] .dsbs-update-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+[data-dsbs-settings] .dsbs-update-progress {
+  position: relative;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.22));
+}
+[data-dsbs-settings] .dsbs-update-progress-bar {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--dsw-alias-interactive-bg-primary, #1f6feb);
+  transition: width 180ms ease;
+}
+[data-dsbs-settings] .dsbs-update-progress[data-dsbs-progress-mode="indeterminate"] .dsbs-update-progress-bar,
+[data-dsbs-settings] .dsbs-update-progress[data-dsbs-progress-mode="verifying"] .dsbs-update-progress-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 38%;
+  animation: dsbs-update-slide 1.2s ease-in-out infinite;
+}
+[data-dsbs-settings] .dsbs-update-progress[data-dsbs-progress-mode="verifying"] .dsbs-update-progress-bar {
+  background: #1a7f4b;
+}
+[data-ds-dark-theme] [data-dsbs-settings] .dsbs-update-progress[data-dsbs-progress-mode="verifying"] .dsbs-update-progress-bar,
+[data-dsbs-settings][data-ds-dark-theme] .dsbs-update-progress[data-dsbs-progress-mode="verifying"] .dsbs-update-progress-bar {
+  background: #56d38a;
+}
+@keyframes dsbs-update-slide {
+  0% { transform: translateX(0%); }
+  50% { transform: translateX(163%); }
+  100% { transform: translateX(0%); }
 }
 [data-dsbs-settings] .dsbs-settings-input {
   box-sizing: border-box;
@@ -125,6 +232,20 @@
   font-size: 12px;
   line-height: 18px;
   color: var(--dsw-alias-label-secondary, inherit);
+}
+[data-dsbs-settings] .dsbs-settings-notice[data-dsbs-tone="neutral"] {
+  color: var(--dsw-alias-label-tertiary, #656d76);
+}
+[data-ds-dark-theme] [data-dsbs-settings] .dsbs-settings-notice[data-dsbs-tone="neutral"],
+[data-dsbs-settings][data-ds-dark-theme] .dsbs-settings-notice[data-dsbs-tone="neutral"] {
+  color: var(--dsw-alias-label-tertiary, #9aa4b2);
+}
+[data-dsbs-settings] .dsbs-settings-notice[data-dsbs-tone="ok"] {
+  color: #1a7f4b;
+}
+[data-ds-dark-theme] [data-dsbs-settings] .dsbs-settings-notice[data-dsbs-tone="ok"],
+[data-dsbs-settings][data-ds-dark-theme] .dsbs-settings-notice[data-dsbs-tone="ok"] {
+  color: #56d38a;
 }
 [data-dsbs-settings] .dsbs-settings-notice[data-dsbs-tone="error"] {
   color: #c93b3b;

@@ -345,6 +345,26 @@ const allowedStorage = [
   "localStorage.getItem('dsbot-status-bar.quota.hidden.v1')",
   "localStorage.setItem('dsbot-status-bar.quota.hidden.v1',JSON.stringify([...new Set(list)]))",
 ]
+const allowedMarketFetch = [
+  "function marketFetch(path, options) {",
+  "  if (!isValidMarketEndpoint(path)) {",
+  "    return Promise.reject(new Error('invalid-market-endpoint'))",
+  "  }",
+  "  return fetch(path, {",
+  "    method: options?.method === 'POST' ? 'POST' : 'GET',",
+  "    credentials: 'same-origin',",
+  "    ...(options?.body !== undefined",
+  "      ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(options.body) }",
+  "      : {}),",
+  "    ...(options?.signal ? { signal: options.signal } : {}),",
+  "  })",
+  "}",
+].join('\n')
+const allowedMarketPoll = [
+  "function marketPollDelay(fn, ms) {",
+  "  return setTimeout(fn, ms)",
+  "}",
+].join('\n')
 function checkBoundaries(code) {
   assert.equal(code.split(allowedAgentsRequest).length,2,'exactly one allowlisted local-agents request')
   code = code.replace(allowedAgentsRequest,'')
@@ -352,6 +372,10 @@ function checkBoundaries(code) {
   code = code.replace(allowedAccountsRequest,'')
   assert.equal(code.split(allowedQuotaRequest).length,2,'exactly one allowlisted quota request')
   code = code.replace(allowedQuotaRequest,'')
+  assert.equal(code.split(allowedMarketFetch).length,2,'exactly one allowlisted dshmarket v1 fetch wrapper')
+  code = code.replace(allowedMarketFetch,'')
+  assert.equal(code.split(allowedMarketPoll).length,2,'exactly one allowlisted dshmarket poll setTimeout wrapper')
+  code = code.replace(allowedMarketPoll,'')
   for (const method of ['check','refresh','routes','claudeBilling','openCodeKeyStatus','clearOpenCodeKey']) {
     const rpc = "rpc.call('/api', 'statusBarQuota/" + method + "', {args:{}})"
     assert.equal(code.split(rpc).length,2,'exactly one allowlisted RPC per purpose: ' + method)
@@ -361,7 +385,7 @@ function checkBoundaries(code) {
   assert.equal(code.split(setKeyRpc).length,2,'exactly one allowlisted fixed-key write RPC')
   code = code.replace(setKeyRpc,'')
   assert.doesNotMatch(code,/\brpc\s*\.\s*call\b/)
-  assert.doesNotMatch(code,/\bremote\s*\.\s*credentials\b|['"]credentials\/|plugins\.bundle\.config|plugins\.item|['"] UTC['"]/)
+  assert.doesNotMatch(code,/\bremote\s*\.\s*credentials\b|['"]credentials\/|plugins\.bundle\.config|plugins\.item|['"] UTC['"]|\/dsh-market\/(?!api\/v1\/)/)
   for (const allowed of allowedStorage) {
     assert.equal(code.split(allowed).length,2,'exactly one allowlisted preference operation')
     code = code.replace(allowed,'')
@@ -375,6 +399,11 @@ for (const allowed of allowedStorage) {
 assert.throws(()=>checkBoundaries(body + "\nlocalStorage.setItem('unapproved','[]')"))
 assert.throws(()=>checkBoundaries(body + "\nwindow.localStorage.clear()"))
 assert.throws(()=>checkBoundaries(body + "\nctx.remote.credentials.set('OTHER','x')"))
+assert.throws(()=>checkBoundaries(body + "\nfetch('https://example.invalid/update')"))
+assert.throws(()=>checkBoundaries(body + "\nsetTimeout(() => {}, 10)"))
+assert.throws(()=>checkBoundaries(body + "\nsetInterval(() => {}, 10)"))
+assert.throws(()=>checkBoundaries(body + "\nconst legacy = '/dsh-market/update'"))
+assert.throws(()=>checkBoundaries(body.replace(allowedMarketFetch, "function marketFetch(p){ return fetch(p) }")))
 let moduleDef
 const forbidden = name => () => { throw new Error('Unexpected access: ' + name) }
 const sandbox = { window:{__ModuleLoader__:{load(def){ moduleDef = def }}}, queueMicrotask }

@@ -645,6 +645,95 @@ try {
   quotaVerify((await filterState()).rail==='额度 · 2 ▾' && !(await filterState()).stored.length,'blocked write keeps current view responsive without persistence')
   console.log('PASS quota: ' + quotaLayouts.length + ' layouts, ' + quotaAssertions + ' assertions')
 
+  // v0.2.2 settings update card light/dark audit & screenshot capture.
+  const settingsEvidence = []
+  let settingsAssertions = 0
+  const settingsVerify = (actual, message) => { assert.ok(actual, message); settingsAssertions++ }
+  const settingsStates = [
+    ['up-to-date', 'up-to-date'],
+    ['available', 'available'],
+    ['updating-percent', 'updating'],
+    ['updating-verifying', 'updating'],
+    ['succeeded-restart-on', 'succeeded'],
+    ['succeeded-restart-off', 'succeeded'],
+    ['failed-rollback', 'failed'],
+    ['rolled-back', 'rolled-back'],
+    ['degraded', 'degraded'],
+  ]
+  await resize(760, 680)
+  for (const theme of ['light', 'dark']) {
+    for (const [scenario, expectedState] of settingsStates) {
+      const url = pathToFileURL(resolve('dist/preview.html'))
+      url.searchParams.set('layout', 'settings')
+      url.searchParams.set('theme', theme)
+      url.searchParams.set('updateState', scenario)
+      const loaded = once('Page.loadEventFired', sessionId)
+      await Promise.all([loaded, cdp('Page.navigate', { url: url.href })])
+      await evaluate('window.fixtureSettingsReady')
+      const snap = await evaluate(`(() => {
+        const root = document.querySelector('[data-dsbs-settings]')
+        const card = root?.querySelector('[data-dsbs-update-card]')
+        const keyForm = root?.querySelector('form.dsbs-settings-card')
+        const notice = card?.querySelector('[data-dsbs-update-notice]')
+        const progress = card?.querySelector('[data-dsbs-progress-mode]')
+        return {
+          state: card?.dataset.dsbsUpdateState || null,
+          version: card?.querySelector('[data-dsbs-current-version]')?.textContent || '',
+          badge: card?.querySelector('[data-dsbs-update-badge]')?.textContent || '',
+          buttons: [...(card?.querySelectorAll('button') || [])].map(b => ({
+            text: b.textContent,
+            type: b.getAttribute('type'),
+            disabled: b.disabled,
+            restart: b.hasAttribute('data-dsbs-update-restart'),
+            rollback: b.hasAttribute('data-dsbs-update-rollback'),
+            start: b.hasAttribute('data-dsbs-update-start'),
+          })),
+          noticeTone: notice?.dataset.dsbsTone || null,
+          noticeText: notice?.textContent || '',
+          progressMode: progress?.dataset.dsbsProgressMode || null,
+          progressNow: progress?.getAttribute('aria-valuenow') || null,
+          hasKeyCard: Boolean(keyForm && keyForm.querySelector('#dsbs-opencode-key')),
+          keyState: keyForm?.querySelector('[data-dsbs-key-state]')?.dataset.dsbsKeyState || null,
+          overflow: document.documentElement.scrollWidth > innerWidth,
+        }
+      })()`)
+      const tag = theme + '/' + scenario
+      settingsVerify(snap.state === expectedState, tag + ' state=' + snap.state)
+      settingsVerify(snap.version === '当前版本 v0.2.2', tag + ' version=' + snap.version)
+      settingsVerify(snap.hasKeyCard && snap.keyState === 'configured', tag + ' key card coexists')
+      settingsVerify(!snap.overflow, tag + ' no horizontal overflow')
+      settingsVerify(snap.buttons.every(b => b.type === 'button'), tag + ' all update buttons type=button')
+      if (scenario === 'available') {
+        settingsVerify(snap.buttons.some(b => b.start && b.text === '一键更新'), tag + ' one-click update button')
+      }
+      if (scenario === 'updating-percent') {
+        settingsVerify(snap.progressMode === 'determinate' && snap.progressNow === '64', tag + ' determinate progress')
+      }
+      if (scenario === 'updating-verifying') {
+        settingsVerify(snap.progressMode === 'verifying', tag + ' verifying progress')
+      }
+      if (scenario === 'succeeded-restart-on') {
+        settingsVerify(snap.buttons.some(b => b.restart), tag + ' restart shown when supported=true')
+      }
+      if (scenario === 'succeeded-restart-off') {
+        settingsVerify(!snap.buttons.some(b => b.restart) && snap.noticeText.includes('请重启客户端或宿主服务后生效'), tag + ' restart hidden when supported=false')
+      }
+      if (scenario === 'failed-rollback') {
+        settingsVerify(snap.noticeTone === 'error' && snap.buttons.some(b => b.rollback) && !snap.noticeText.includes('synthetic fixture detail'), tag + ' failed rollback + sanitized message')
+      }
+      if (scenario === 'rolled-back') {
+        settingsVerify(snap.noticeTone === 'ok' && snap.buttons.some(b => b.restart), tag + ' rolled-back state')
+      }
+      if (scenario === 'degraded') {
+        settingsVerify(snap.buttons.length === 0 && snap.noticeTone === 'neutral' && snap.noticeText.includes('插件详情页或插件市场'), tag + ' quiet degraded fallback')
+      }
+      const file = 'settings-' + theme + '-' + scenario + '.png'
+      await picture(file)
+      settingsEvidence.push({ theme, scenario, screenshot: file, ...snap })
+    }
+  }
+  console.log('PASS settings: ' + settingsEvidence.length + ' screenshots, ' + settingsAssertions + ' assertions')
+
   const inlineMarks = new Set(Object.values(quotaLogos).filter(mark=>mark.kind==='image').map(mark=>mark.src))
   const remote = events.filter(e => e.method === 'Network.requestWillBeSent' &&
     !/^file:/.test(e.params.request.url) && !inlineMarks.has(e.params.request.url))
@@ -657,7 +746,7 @@ try {
     browser:browser.product, page:'dist/preview.html', before, cases, liveResize, sidebars,
     replacement:replacement.rows[0], fallback:fallback.result.value, restored:restored.rows[0],
     remoteRequests:remote.length, consoleProblems:problems.length, panels, interactionAssertions, icons, historicalComparison,
-    quotaLayouts, quotaAssertions, tallComposer, filterEvidence,
+    quotaLayouts, quotaAssertions, tallComposer, filterEvidence, settingsEvidence, settingsAssertions,
   },null,2) + '\n')
   console.log('PASS ' + browser.product + ': ' + cases.length + ' rail screenshots, ' + panels.length + ' panel layouts, ' + interactionAssertions + ' interaction assertions, ' + cases.reduce((n,x) => n+x.rows.length,0) + ' layouts, 36 live resize + 18 sidebar layouts, card replacement, theme fallback, 0 remote page requests, 0 console problems')
 } finally {
